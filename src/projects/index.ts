@@ -1,51 +1,11 @@
 /** 在独立 Worker 中执行项目、素材、收集状态及备份操作。 */
-import { foregroundTimeout } from '../tasks/watchdog'
+import { dataRequest as request } from '../tasks/background'
+import type { ImportPreview } from './journal'
 import type { Catalog } from '../catalog'
 import type { FrameEvidence } from '../recognition/types'
 import type { TaskSettings } from '../tasks/settings'
-import type { CleanupTarget, AssetKind, AssetMeta, AssetStatus, DataRequest, LoadedAsset, LoadedProject, ProjectAsset, ProjectSummary, StorageUsage } from './types'
+import type { CleanupTarget, AssetKind, AssetMeta, AssetStatus, LoadedProject, ProjectAsset, ProjectSummary, StorageUsage } from './types'
 export type { CleanupTarget, AssetKind, AssetMeta, AssetStatus, CollectionOverrides, LoadedAsset, LoadedProject, ProjectAsset, ProjectBytes, ProjectSummary, StorageUsage } from './types'
-
-/** 发送一次数据操作，处理完成或出错后释放线程。
- * @param {DataRequest} request 已类型化的数据操作。
- * @returns {Promise<T>} 已提交的操作结果。
- */
-function request<T>(request: DataRequest): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./data.worker.ts', import.meta.url), { type: 'module' })
-    // 大型原片校验或备份可能耗时较长，有实际进展时重新计算前台期限。
-    let cancel: (() => void) | undefined
-    /** 终止线程前先移除定时器和所有事件回调。
-     * @returns {void} 重复或迟到的响应不再生效。
-     */
-    function close() {
-      cancel?.()
-      worker.onmessage = worker.onerror = worker.onmessageerror = null
-      worker.terminate()
-    }
-    /** 为下一次实际进展或操作完成设置等待时间。
-     * @returns {void} 无回包时结束等待，交由用户确认并重试。
-     */
-    function arm() {
-      cancel?.()
-      cancel = foregroundTimeout(300_000, () => {
-        close()
-        reject(new Error('本地数据线程长时间没有响应。请重新打开项目核对保存状态。'))
-      })
-    }
-    worker.onmessage = ({ data }) => {
-      if (data?.progress) { arm(); return }
-      close()
-      if (data?.error) reject(new Error(data.error))
-      else if (data && 'result' in data) resolve(data.result)
-      else reject(new Error('数据线程返回的内容无效'))
-    }
-    worker.onerror = event => { close(); reject(new Error(event.message || '数据线程运行失败')) }
-    worker.onmessageerror = () => { close(); reject(new Error('数据线程返回内容损坏')) }
-    arm()
-    try { worker.postMessage(request) } catch (error) { close(); reject(error) }
-  })
-}
 
 /** 根据本地创建时间默认命名新项目。
  * @param {Catalog} catalog 初始化时确认的图鉴版本。
@@ -148,26 +108,28 @@ export function relinkAsset(id: string, assetId: string, file: File): Promise<Pr
   return request({ op: 'relink', id, assetId, file })
 }
 
-/** 读取项目、各素材识别结果和图鉴快照生成 JSON 备份。
+/** 导出项目最终收集状态及随项目保留的 Wiki 手账数据。
  * @param {string} id 项目标识。
- * @param {LoadedAsset[]} localAssets 配额不足时需备份的本页素材结果。
- * @returns {Promise<Blob>} 可移植的项目 JSON。
+ * @returns {Promise<Blob>} Wiki v4 手账 JSON。
  */
-export function exportProject(id: string, localAssets?: LoadedAsset[]): Promise<Blob> {
-  return request({ op: 'export', id, localAssets: localAssets?.map(({ original: _file, ...asset }) => asset) })
+export function exportProject(id: string): Promise<Blob> { return request({op:'export',id}) }
+
+/** 比较当前项目和导入文件中的收集状态。
+ * @param {string} id 项目标识。
+ * @param {Blob} file Wiki v3 或 v4 文件。
+ * @returns {Promise<ImportPreview>} 待确认的数量和版本。
+ */
+export function previewImport(id: string,file: Blob): Promise<ImportPreview> { return request({op:'previewImport',id,file}) }
+
+/** 将已确认的手账应用到所选项目。
+ * @param {string} id 项目标识。
+ * @param {Blob} file 预览过的文件。
+ * @param {number} revision 用户确认的项目版本。
+ * @returns {Promise<ProjectSummary>} 导入后的统计。
+ */
+export function importProject(id: string,file: Blob,revision: number): Promise<ProjectSummary> {
+  return request({op:'import',id,file,revision})
 }
-
-/** 导出项目最终收集清单，按项目当前版本合并每份素材摘要和人工决定。
- * @param {string} id 项目标识。
- * @returns {Promise<Blob>} 含收集条目 ID、名称及分类的 JSON。
- */
-export function exportCollected(id: string): Promise<Blob> { return request({ op: 'collected', id }) }
-
-/** 导入项目备份，新建独立项目。
- * @param {Blob} file 项目备份。
- * @returns {Promise<ProjectSummary>} 新项目摘要。
- */
-export function importProject(file: Blob): Promise<ProjectSummary> { return request({ op: 'import', file }) }
 
 /** 删除本项目的原片、证据、素材记录和人工决定。
  * @param {string} id 项目标识。

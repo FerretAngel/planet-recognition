@@ -80,7 +80,7 @@ function validLine(line: LineEvidence, ids: Set<number>): boolean {
 }
 
 /** 素材进度的允许值。 */
-const statuses: AssetStatus[] = ['queued', 'running', 'stopped', 'finished', 'error']
+const statuses: AssetStatus[] = ['ready', 'queued', 'running', 'paused', 'stopped', 'finished', 'error']
 
 /** 核对素材自身的元信息和识别参数。
  * @param {ProjectAsset} asset 素材元信息。
@@ -102,7 +102,7 @@ export function validateAsset(asset: ProjectAsset): void {
 
 /** 校验同一素材内一批证据的来源坐标和候选引用。
  * @param {FrameEvidence[]} frames 素材的一次增量或备份中的完整帧。
- * @param {Set<number>} ids 允许自动识别的四类图鉴 ID。
+ * @param {Set<number>} ids 当前项目快照中的图鉴 ID。
  * @param {ProjectAsset} asset 当前素材，用来校验截图单帧约束。
  * @returns {void} 遇到重复编号、损坏证据或越界引用时抛错。
  */

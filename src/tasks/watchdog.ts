@@ -7,6 +7,23 @@
  * @returns {Function} 移除定时器和文档监听的取消函数。
  */
 export function foregroundTimeout(milliseconds: number, onTimeout: () => void, graceMs = 10_000): () => void {
+  // Worker 没有 document。冻结期间浏览器可能同时暂停超时和推理，唤醒后的迟到计时器先给回包一次机会。
+  if (typeof document === 'undefined') {
+    let due = performance.now() + milliseconds
+    let timer = self.setTimeout(expire, milliseconds)
+    /** 仅在线程可以准时处理事件时确认超时。
+     * @returns {void} 过期则通知调用者，明显的挂起延迟则保留恢复宽限。
+     */
+    function expire(): void {
+      if (performance.now() - due > graceMs) {
+        due = performance.now() + graceMs
+        timer = self.setTimeout(expire, graceMs)
+        return
+      }
+      onTimeout()
+    }
+    return () => self.clearTimeout(timer)
+  }
   let remaining = milliseconds
   let started = 0
   let timer: number | undefined

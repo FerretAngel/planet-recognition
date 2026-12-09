@@ -10,7 +10,7 @@ export interface Thresholds {
 
 /** 新任务启动时复制并锁定的运行参数。 */
 export interface TaskSettings extends Thresholds {
-  /** 识别 Worker 池大小。 */
+  /** 整个页面的 Worker 数量上限，含调度线程。 */
   workers: number
 }
 
@@ -44,11 +44,12 @@ export function validThresholds(values: Thresholds): boolean {
  */
 export function loadSettings(): TaskSettings {
   const maximum = maxWorkers()
-  const defaults = { ...defaultThresholds, workers: Math.max(1, maximum - 2) }
+  const minimum = Math.min(2, maximum)
+  const defaults = { ...defaultThresholds, workers: Math.max(minimum, maximum - 2) }
   try {
     const saved: TaskSettings = JSON.parse(localStorage.getItem(storageKey) || 'null')
     if (validThresholds(saved) && Number.isInteger(saved.workers) && saved.workers > 0) {
-      return { high: saved.high, low: saved.low, workers: Math.min(saved.workers, maximum) }
+      return { high: saved.high, low: saved.low, workers: Math.max(minimum, Math.min(saved.workers, maximum)) }
     }
   } catch {
     /* 存储不可读时可以使用默认值。 */
@@ -64,7 +65,7 @@ export function saveSettings(settings: TaskSettings): void {
   if (
     !validThresholds(settings) ||
     !Number.isInteger(settings.workers) ||
-    settings.workers < 1 ||
+    settings.workers < Math.min(2, maxWorkers()) ||
     settings.workers > maxWorkers()
   ) {
     throw new Error('置信度阈值或并发数超出范围')

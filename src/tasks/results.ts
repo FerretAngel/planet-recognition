@@ -1,5 +1,5 @@
 /** 汇总一个项目各素材的独立识别证据；自动收集与用户的收集决定分别保存。 */
-import { recognitionCatalog, type Catalog, type Category } from '../catalog'
+import type { Catalog, Category } from '../catalog'
 import type { FrameEvidence, LineEvidence } from '../recognition/types'
 import { validThresholds, type Thresholds } from './settings'
 
@@ -41,20 +41,17 @@ function compareEvidence(a: ProjectObservation, b: ProjectObservation): number {
 
 /** 递增维护项目原始证据，读取者可保留当时的列表快照。 */
 export class ProjectResultIndex {
-  private readonly categories: Map<string, Category | 'excluded'>
+  private readonly categories: Map<string, Category>
   private readonly byId: Map<number, Category>
   private readonly records = new Map<number, ProjectObservation[]>()
   private readonly cards = new Map<number, ProjectItemResult>()
 
-  /** 限定自动识别的类别与条目。
+  /** 按项目快照索引全部类别与条目。
    * @param {Catalog} catalog 项目创建时的词库。
    */
   constructor(catalog: Catalog) {
-    const supported = recognitionCatalog(catalog)
-    this.categories = new Map(supported.categories.map(category => [category.name, category.key]))
-    this.categories.set('家具', 'excluded')
-    this.categories.set('服饰', 'excluded')
-    this.byId = new Map(supported.items.map(item => [item.id, item.category]))
+    this.categories = new Map(catalog.categories.map(category => [category.name, category.key]))
+    this.byId = new Map(catalog.items.map(item => [item.id, item.category]))
   }
 
   /** 按素材的设置接受当前帧的唯一匹配；同名和无归属证据继续保存在素材原始记录。
@@ -66,7 +63,7 @@ export class ProjectResultIndex {
    */
   add(assetId: string, frame: FrameEvidence, thresholds: Thresholds, saved?: ReadonlySet<number>): boolean {
     if (!validThresholds(thresholds)) throw new Error('结果阈值无效')
-    const titles = new Set<Category | 'excluded'>()
+    const titles = new Set<Category>()
     for (const line of frame.lines) {
       if (line.normalized === '万象收藏') return false
       const progress = /^(.*?)(\d+)[/⁄∕](\d+)$/u.exec(line.normalized)
@@ -75,7 +72,7 @@ export class ProjectResultIndex {
       if (page) titles.add(page)
     }
     const page = titles.values().next().value
-    if (titles.size > 1 || page === 'excluded') return false
+    if (titles.size > 1) return false
     let changed = false
     for (const line of frame.lines) {
       if (line.confidence <= thresholds.low || (line.match !== 'exact' && line.match !== 'approximate')) continue
@@ -126,7 +123,7 @@ export function deriveResults(frames: FrameEvidence[], catalog: Catalog, thresho
   return Array.from(index.snapshot(), ([itemId, result]) => ({ itemId, lit: result.autoCollected }))
 }
 
-/** 生成当前项目收集图鉴的交换清单，包含手动确认的家具与服饰。
+/** 导出当前项目中自动或手动收集的图鉴条目。
  * @param {{itemId:number,lit:boolean}[]} cards 叠加人工选择后的卡片。
  * @param {Catalog} catalog 项目图鉴快照。
  * @returns {object} 按 ID 排序的收集清单。

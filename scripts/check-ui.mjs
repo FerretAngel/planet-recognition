@@ -15,7 +15,7 @@ execFileSync(process.env.FFMPEG_PATH || 'ffmpeg', ['-v', 'error', '-ss', '62.33'
   '-preset', 'fast', '-crf', '14', '-movflags', '+faststart', clip])
 const shot = join(folder, '同一菜肴截图.png')
 execFileSync(process.env.FFMPEG_PATH || 'ffmpeg', ['-v', 'error', '-i', clip, '-frames:v', '1', '-threads', '1', shot])
-const server = await preview({ preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
+const server = await preview({ build: { outDir: 'dist' }, preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--disable-gpu'] })
 const page = await browser.newPage({ colorScheme: 'light', viewport: { width: 390, height: 844 }, locale: 'zh-CN', acceptDownloads: true })
 page.setDefaultTimeout(25000)
@@ -29,15 +29,16 @@ function button(name) {
 }
 
 try {
-  // 留住第二个真实 OCR 回包，稳定复现用户编辑期间后台继续识别的时序。
+  // 限制整个页面使用两个 Worker，留住第二帧真实的项目增量，验证人工编辑与迟到结果的顺序。
   await page.addInitScript(() => {
+    localStorage.setItem('planet:recognition:settings', JSON.stringify({ high: .65, low: .5, workers: 2 }))
     const NativeWorker = window.Worker
     window.Worker = class extends NativeWorker {
       constructor(url, options) {
         super(url, options)
-        if (!String(url).includes('recognition.worker')) return
         this.addEventListener('message', event => {
-          if (event.data?.type !== 'result' || event.data.frame.index !== 1 || !event.isTrusted) return
+          const update = event.data
+          if (update?.type !== 'project' || update.event.type !== 'frame' || update.event.frame.index !== 1 || !event.isTrusted) return
           event.stopImmediatePropagation()
           window.releaseRecognition = () => this.dispatchEvent(new MessageEvent('message', { data: event.data }))
         })
@@ -91,14 +92,16 @@ try {
   assert.equal(await theme.getAttribute('aria-label'), '外观模式，当前浅色，跟随系统')
   await theme.hover()
   assert.equal(await options.getByRole('tab', { name: '自动' }).getAttribute('aria-selected'), 'true')
-  // 只对本浏览器限制并行度，运行实际的单帧推理和三帧视频任务。
-  await page.evaluate(() => localStorage.setItem('planet:recognition:settings', JSON.stringify({ high: .65, low: .5, workers: 1 })))
   await button('新建项目').click()
   await button('重命名项目').waitFor()
   const originalUrl = page.url()
   assert.match(originalUrl, /\/projects\/[^/]+$/)
   const articles = page.locator('article[data-item-id]')
-  await page.waitForFunction(() => document.querySelectorAll('article[data-item-id]').length === 269)
+  const categories = page.getByRole('tablist', { name: '图鉴大分类' })
+  await page.getByRole('heading', { name: /图鉴结果.*2283 项/ }).waitFor()
+  assert.equal(await categories.getByRole('tab', { name: '全部', exact: true }).getAttribute('aria-selected'), 'true')
+  await articles.first().waitFor({state:'attached'})
+  assert(await articles.count() < 2283)
   const rename = page.getByRole('dialog')
   await button('重命名项目').click()
   await rename.getByRole('textbox').fill('海岛收集')
@@ -109,6 +112,7 @@ try {
   const card = id => page.locator('article[data-item-id="' + id + '"]')
   const search = page.getByLabel('搜索图鉴名称')
   // 小类选择与搜索、状态分别生效，空结果也可直接切换小类。
+  await categories.getByRole('tab', { name: '生物', exact: true }).click()
   const subtabs = page.getByRole('tablist', { name: '图鉴小分类' })
   const allSubs = subtabs.getByRole('tab', { name: '全部', exact: true })
   assert.equal(await allSubs.getAttribute('aria-selected'), 'true')
@@ -135,15 +139,12 @@ try {
   const input = page.getByLabel('选择视频或截图')
   // 两种不同素材加入同一队列，第一张截图应先产生真实彩色证据。
   await input.setInputFiles([shot, clip])
-  await page.waitForFunction(() => document.querySelector('[aria-label="实时识别画面"]') ||
-    Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('开始队列') && !b.disabled))
-  const start = page.getByRole('button', { name: /开始队列/ })
-  if (await start.isVisible()) await start.click()
+  await page.getByRole('button',{name:'全部开始'}).click()
   await page.waitForFunction(() => typeof window.releaseRecognition === 'function', null, { timeout: 150000 })
   await card(2010028).getByRole('button', { name: '取消收集' }).click()
   await card(2010028).getByRole('button', { name: '收集', exact: true }).waitFor()
   await page.evaluate(() => window.releaseRecognition())
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('导出项目备份') && !b.disabled))
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => b.textContent==='导出' && !b.disabled))
 
   /** 从正式界面取得已写入本地的 JSON 下载。
    * @param {string} name 用户操作按钮。
@@ -154,20 +155,10 @@ try {
     await button(name).click()
     return readFile(await (await event).path())
   }
-  let backup
-  for (let n = 0; n < 30; n++) {
-    backup = JSON.parse(await download('导出项目备份'))
-    if (backup.assets.length === 2 && backup.assets.every(a => a.status === 'finished')) break
-    await page.waitForTimeout(450)
-  }
-  assert.equal(backup.project.name, '海岛收集')
-  assert.equal(backup.project.overrides['2010028'], false)
-  assert.equal(backup.project.overrides['1101'], true)
-  assert.equal(backup.catalog.items.length, 2283)
-  assert.deepEqual(backup.assets.map(a => [a.kind, a.frames.length, a.status]).sort(), [['image', 1, 'finished'], ['video', 3, 'finished']])
-  assert(backup.assets.every(a => a.frames.every(f => f.lines.some(l => l.candidateIds.includes(2010028)))))
-  const lit = JSON.parse(await download('导出收集清单')).items
-  assert(lit.some(i => i.id === 1101) && !lit.some(i => i.id === 2010028))
+  await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="项目素材"] li')].every(li => li.textContent.includes('已完成')))
+  const backup = JSON.parse(await download('导出'))
+  assert.equal(backup.version,4)
+  assert(backup.collected.furniture.includes('1101') && !backup.collected.cooking?.includes('2110028'))
   await card(2010028).getByRole('button', { name: '结果' }).click()
   const evidence = page.getByRole('dialog')
   const nextResult = evidence.getByRole('button', { name: '下一张结果' })
@@ -193,29 +184,20 @@ try {
   await tab('菜肴').click()
   await search.fill('2010028')
   await card(2010028).getByRole('button', { name: '收集', exact: true }).waitFor()
-  await page.goto(server.resolvedUrls.local[0] + 'projects')
-  await page.getByRole('button', { name: /海岛收集/ }).first().waitFor({ timeout: 65000 })
-  await page.getByLabel('选择项目备份').setInputFiles({ name: '项目备份.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) })
-  await page.getByRole('heading', { name: '海岛收集', exact: true }).waitFor({ timeout: 65000 })
-  assert.notEqual(page.url(), originalUrl)
-  await tab('菜肴').click()
-  await search.fill('2010028')
-  await card(2010028).getByRole('button', { name: '结果' }).waitFor()
-  const imageRow = page.getByRole('list', { name: '项目素材' }).getByRole('listitem').filter({ hasText: '同一菜肴截图.png' })
-  const chooser = page.waitForEvent('filechooser')
-  await imageRow.getByRole('button', { name: '关联原素材' }).click()
-  await (await chooser).setFiles(shot)
-  await imageRow.getByRole('button', { name: '关联原素材' }).waitFor({ state: 'detached' })
-  await card(2010028).getByRole('button', { name: '结果' }).click()
-  do {
-    await evidence.locator('figure[aria-busy="false"]').waitFor()
-    const source = await evidence.locator('figcaption strong').innerText()
-    if (source === '同一菜肴截图.png') await evidence.locator('canvas').waitFor()
-    else await evidence.getByText('关联原素材后可查看此画面。').waitFor()
-    if (await nextResult.isDisabled()) break
-    await nextResult.click()
-  } while (true)
-  await page.keyboard.press('Escape')
+  const journalFile = {name:'手账.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+    ...backup,collected:{...backup.collected,cooking:['2110028']}
+  }))}
+  const upload = page.getByLabel('选择 Wiki 手账文件')
+  await upload.setInputFiles(journalFile)
+  const confirm = page.getByRole('dialog')
+  await confirm.getByText(/新增 1 项/).waitFor()
+  await confirm.getByText('取消',{exact:true}).click()
+  await card(2010028).getByRole('button',{name:'收集',exact:true}).waitFor()
+  await upload.setInputFiles(journalFile)
+  await confirm.getByRole('button',{name:'确认导入'}).click()
+  await card(2010028).getByRole('button',{name:'取消收集'}).waitFor()
+  await card(2010028).getByRole('button',{name:'结果'}).waitFor()
+  assert.equal(page.url(),originalUrl)
   for (const width of [320, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '项目页横向溢出：' + width)
@@ -250,30 +232,45 @@ try {
   await updated.getByRole('heading', { name: '我的项目' }).waitFor({ timeout: 65000 })
   assert.equal(new URL(updated.url()).pathname, '/projects')
   await updated.close()
-  // 对正式构建的初始化和项目存储 Worker 丢弃响应，并将测试页的等待期限压缩。
+  // 丢弃指定请求编号的响应并触发该请求自己的超时。其他数据操作使用真实时钟与 Worker。
   const stalled = await browser.newPage()
   await stalled.addInitScript(() => {
-    const original = window.Worker
-    const schedule = window.setTimeout
-    window.Worker = class extends original {
+    const NativeWorker = window.Worker
+    const schedule = window.setTimeout.bind(window)
+    const latest = new Map()
+    window.setTimeout = (fn, ms, ...args) => {
+      const timer = schedule(fn, ms, ...args)
+      if (ms === 120000 || ms === 300000) latest.set(ms, { timer, fn, args })
+      return timer
+    }
+    window.Worker = class extends NativeWorker {
+      blocked = new Set()
       constructor(url, options) {
         super(url, options)
-        const firstInit = String(url).includes('init.worker') && !window.stalledInit
-        const data = String(url).includes('data.worker') && !window.restoreData
-        if (firstInit || data) {
-          window.stalledInit = true
-          this.addEventListener('message', event => event.stopImmediatePropagation())
+        this.addEventListener('message', event => {
+          if (this.blocked.has(event.data?.id)) event.stopImmediatePropagation()
+        })
+      }
+      postMessage(message, ...transfer) {
+        const init = message.type === 'initialize' && !window.retryInit
+        const data = message.type === 'data' && ['list', 'usage'].includes(message.action.op) && !window.restoreData
+        if (init || data) {
+          this.blocked.add(message.id)
+          const { timer, fn, args } = latest.get(init ? 120000 : 300000)
+          clearTimeout(timer)
+          schedule(fn, 150, ...args)
         }
+        super.postMessage(message, ...transfer)
       }
     }
-    window.setTimeout = (fn, ms, ...args) => schedule(fn, (window.stalledInit && !window.retryInit && ms === 120000) ||
-      (!window.restoreData && ms === 300000) ? 200 : ms, ...args)
   })
   await stalled.goto(server.resolvedUrls.local[0] + 'projects')
-  await stalled.getByText(/模型准备长时间没有响应/).waitFor()
+  await stalled.getByRole('heading', { name: '初始化未完成' }).waitFor()
+  await stalled.getByRole('alert').getByText(/后台任务长时间没有响应/).waitFor()
   await stalled.evaluate(() => { window.retryInit = true })
   await stalled.getByRole('button', { name: '重新检查' }).click()
-  await stalled.getByText(/本地数据线程长时间没有响应/).waitFor({ timeout: 65000 })
+  await stalled.getByRole('heading', { name: '我的项目' }).waitFor({ timeout: 65000 })
+  await stalled.getByRole('alert').getByText(/后台任务长时间没有响应/).first().waitFor()
   await stalled.evaluate(() => { window.restoreData = true })
   await stalled.getByRole('button', { name: '重试', exact: true }).click()
   await stalled.getByText('暂无项目').waitFor()

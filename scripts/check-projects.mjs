@@ -1,4 +1,4 @@
-/** 在 Chromium 的真实 IndexedDB 中验证项目隔离、素材累积、人工优先、空间与整项目备份。 */
+/** 在 Chromium 的真实 IndexedDB 中验证项目隔离、素材累积、人工优先、空间与 Wiki 手账交换。 */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -26,9 +26,10 @@ try {
     const sha = 'ad'.repeat(20)
     const categories = ['plants','creatures','materials','cooking','furniture','appearance'].map((key,i) =>
       ({key,name:['植物','生物','杂物','菜肴','家具','服饰'][i]}))
-    // 使用独立版本验证跨设备导入，包含只能人工收集的两类。
-    const catalog = {sha,categories,items:categories.map(({key},i) => ({id:i+1,name:'样本'+i,
-      category:key,subcategory:'测试类型',icon:'catalog/'+sha+'/icons/'+(i+1)+'.png'})),groupTotals:{}}
+    // 专题 ID 和物品 ID 故意不同，检查种植、菜谱及直接使用物品 ID 的分类。
+    const keys = [['flowers','51'],['creatures','2'],['codex','3'],['cooking','41'],['furniture','5'],['appearance','6']]
+    const catalog = {sha,dataVersion:'sample-r1',categories,items:categories.map(({key},i) => ({id:i+1,name:'样本'+i,
+      category:key,journalKey:keys[i],subcategory:'测试类型',icon:'catalog/'+sha+'/icons/'+(i+1)+'.png'})),groupTotals:{}}
     const first = await api.createProject(catalog)
     const second = await api.createProject(catalog)
     const file = document.querySelector('input').files[0]
@@ -57,6 +58,8 @@ try {
     const movie = await api.addAsset(first.id,file,'video',meta,settings,'OCR')
     const image = await api.addAsset(first.id,shot,'image',{width:4,height:4,duration:0},settings,'OCR')
     check(/^[0-9a-f]{64}$/.test(image.sha256),'没有原件校验值')
+    const {dataRequest} = await import('/src/tasks/background.ts')
+    await dataRequest({op:'control',id:first.id,action:'start',assetIds:[movie.id,image.id]})
     const claim = await Promise.allSettled(['attemptA','attemptB'].map(lease => api.saveAssetProgress(
       first.id,movie.id,'running',0,[],undefined,true,lease)))
     const accepted = claim.flatMap((r,i) => r.status==='fulfilled'?[i]:[])
@@ -80,57 +83,57 @@ try {
     check((await api.loadProject(second.id)).summary.collectedCount===0,'项目间污染')
     const bytes = all.summary.bytes
     check(bytes.originals===file.size+shot.size && bytes.total===bytes.originals+bytes.evidence+bytes.metadata+bytes.automatic+bytes.manual,'项目空间错误')
-    const collected = JSON.parse(await (await api.exportCollected(first.id)).text())
-    check(collected.version === 1 && collected.items.map(item => item.id).join(',') === '5,6' &&
-      collected.items.every(item => item.name && item.category && item.subcategory), '项目收集清单未应用人工决定')
-    const fallback = JSON.parse(await (await api.exportProject(first.id,[{...all.assets.find(a=>a.id===movie.id),
-      status:'error',error:'配额不足',frames:[one,{...one,index:1},{...one,index:2}]}])).text())
-    check(fallback.assets.find(a=>a.id===movie.id).frames.length===3 &&
-      (await api.loadProject(first.id)).assets.find(a=>a.id===movie.id).frames.length===2,'内存证据备份不完整或修改了已保存数据')
     const blob = await api.exportProject(first.id)
-    const document = JSON.parse(await blob.text())
-    check(blob.size<file.size && document.assets.every(a => !('original' in a)),'备份意外包含原件')
-    const imported = await api.importProject(blob)
-    check(imported.id!==first.id && imported.collectedCount===2 && imported.bytes.originals===0,'导入项目统计错误')
-    const copy = await api.loadProject(imported.id)
-    check(copy.assets.length===2 && copy.assets.every(a => !a.original) && copy.catalog.sha===catalog.sha,'备份未完整还原')
-    check(await rejects(() => api.relinkAsset(imported.id,image.id,new File([new Uint8Array(shot.size)],shot.name))),'接受了等长的错误原件')
-    check((await api.relinkAsset(imported.id,image.id,shot)).bytes.originals===shot.size,'重新关联时未统计原件')
-    check(await rejects(() => api.importProject(new Blob([JSON.stringify({...document,project:{...document.project,overrides:{'5000':true}}})]))),'导入了损坏的人工记录')
-    // 用独立导入的项目验证四种清理互不覆盖，包括备份后再次打开。
-    let summary = await api.getProjectSummary(imported.id)
-    summary = await api.cleanProjectData(imported.id, {kind:'original',assetId:image.id},summary.revision)
-    check(!summary.bytes.originals && summary.bytes.evidence && summary.bytes.automatic && summary.bytes.manual,'原件清理影响其他数据')
-    summary = await api.cleanProjectData(imported.id,{kind:'manual'},summary.revision)
-    check(summary.collectedCount===1 && !summary.bytes.manual,'清除人工决定后未恢复自动结果')
-    const beforeEvidence = await api.exportProject(imported.id)
-    summary = await api.cleanProjectData(imported.id,{kind:'evidence'},summary.revision)
-    check(!summary.bytes.evidence && summary.bytes.automatic && summary.collectedCount===1,'证据清理影响收集结果')
-    check((await api.loadProject(imported.id)).assets.every(a=>!a.frames.length && a.evidenceCleared),'证据未清除')
-    check(await rejects(()=>api.saveAssetProgress(imported.id,movie.id,'stopped',10,[one])), '迟到回包恢复了已清理的证据')
-    const kept = await api.importProject(await api.exportProject(imported.id))
-    check(kept.collectedCount===1 && !kept.bytes.evidence,'清理证据后的备份恢复失败')
-    await api.deleteProject(kept.id)
-    const independent = await api.importProject(beforeEvidence)
-    const cleared = await api.cleanProjectData(independent.id,{kind:'automatic'},independent.revision)
-    check(!cleared.bytes.automatic && cleared.bytes.evidence && !cleared.collectedCount,'旧证据恢复了已清空的自动结果')
-    const restored = await api.importProject(await api.exportProject(independent.id))
-    check(!restored.collectedCount && restored.bytes.evidence,'导入时旧证据重新产生结果')
-    check(await rejects(()=>api.cleanProjectData(independent.id,{kind:'evidence'},independent.revision)),'沿用了过期确认')
-    await api.deleteProject(independent.id)
-    await api.deleteProject(restored.id)
+    const exported = JSON.parse(await blob.text())
+    check(exported.version===4 && exported.dataVersion==='sample-r1' && exported.collected.furniture[0]==='5'
+      && exported.collected.appearance[0]==='6' && !exported.collected.flowers && !exported.assets,'导出未应用人工覆盖或格式错误')
+    const wish = {id:'1',kind:'titles',name:'称号',sub:'标题',href:'/titles/#item-1',icon:'icon'}
+    const source = {version:3,dataVersion:'older',collected:{codex:['1'],cooking:['41'],codes:['gift'],appearance:['999']},
+      wishlist:[wish],craftBag:{'12':3}}
+    const upload = body => new Blob([JSON.stringify(body)])
+    const file3 = upload(source)
+    const preview = await api.previewImport(first.id,file3)
+    check(preview.added===2 && preview.removed===2 && preview.total===2 && preview.version===3,'导入预览差异不正确')
+    await api.renameProject(first.id,'本周图鉴')
+    check(await rejects(()=>api.importProject(first.id,file3,preview.revision)),'旧预览覆盖新修改')
+    const applied = await api.importProject(first.id,file3,(await api.previewImport(first.id,file3)).revision)
+    check(applied.id===first.id && applied.assetCount===2 && applied.bytes.evidence===bytes.evidence && applied.bytes.originals===bytes.originals,'导入影响了素材')
+    const migrated = JSON.parse(await (await api.exportProject(first.id)).text())
+    check(migrated.version===4 && migrated.collected.flowers[0]==='51' && migrated.collected.cooking[0]==='41' &&
+      migrated.collected.appearance[0]==='999' && migrated.collected.codes[0]==='gift' && migrated.wishlist[0].href===wish.href &&
+      migrated.craftBag['12']===3 && !Object.keys(migrated.creatureStars).length,'v3 升级或透传出错')
+    const v4 = upload({...migrated,creatureStars:{2:3}})
+    const other = await api.importProject(second.id,v4,(await api.previewImport(second.id,v4)).revision)
+    check(other.assetCount===0 && other.collectedCount===2,'第二项目导入不正确')
+    await api.setCollected(second.id,1,false)
+    const edited = JSON.parse(await (await api.exportProject(second.id)).text())
+    check(!edited.collected.flowers.length && !edited.collected.codex.length && edited.creatureStars['2']===3,'取消收集后别名或星级出错')
+    for (const invalid of [{...migrated,version:5},{...migrated,craftBag:{'1':-1}},{...migrated,collected:{codex:['1','1']}}]) {
+      check(await rejects(()=>api.previewImport(first.id,upload(invalid))),'接受了无效手账')
+    }
+    check((await api.loadProject(first.id)).summary.collectedCount===2,'其他项目的修改影响了原项目')
+    check(await rejects(() => api.relinkAsset(first.id,image.id,new File([new Uint8Array(shot.size)],shot.name))),'接受了错误原件')
+    const restored = await api.relinkAsset(first.id,image.id,shot)
+    check(restored.bytes.originals===bytes.originals,'重新关联原件占用错误')
     await api.resetAsset(first.id,movie.id)
     check(await rejects(() => api.saveAssetProgress(first.id,movie.id,'finished',10,[one],undefined,false,lease)),'上一轮的迟到回包写入了重试任务')
     check(await rejects(() => api.saveAssetProgress(first.id,movie.id,'finished',10,[{...one,index:2}])),'接受了漏帧的完成状态')
     const reset = await api.loadProject(first.id)
     check(reset.assets.find(a=>a.id===movie.id).frames.length===0 && reset.summary.collectedCount===2 &&
       reset.assets.find(a=>a.id===image.id).frames.length===1,'无效增量写入未回滚或影响其他素材')
-    check((await api.listProjects()).length===3,'失败导入产生了残留项目')
+    check((await api.listProjects()).length===2,'导入意外创建了项目')
+    const cleared = await api.cleanProjectData(first.id,{kind:'evidence'},reset.summary.revision)
+    check(!cleared.bytes.evidence && cleared.bytes.automatic && cleared.collectedCount===2,'证据清理影响收集结果')
+    const manual = await api.cleanProjectData(first.id,{kind:'manual'},cleared.revision)
+    check(!manual.bytes.manual && manual.collectedCount===1,'清理手动标记未恢复自动结果')
+    const original = await api.cleanProjectData(first.id,{kind:'original',assetId:image.id},manual.revision)
+    check(original.bytes.originals===file.size,'原件清理影响其他素材')
+    const automatic = await api.cleanProjectData(first.id,{kind:'automatic'},original.revision)
+    check(!automatic.collectedCount && !automatic.bytes.automatic,'自动结果清理失败')
     await api.deleteProject(first.id)
-    check((await api.listProjects()).length===2 && (await api.loadProject(imported.id)).catalog.sha===catalog.sha,'删除影响其他项目的共享快照')
+    check((await api.listProjects()).length===1 && (await api.loadProject(second.id)).catalog.sha===catalog.sha,'删除影响其他项目的共享快照')
     check(await rejects(() => api.renameProject(first.id,'迟到')),'已删除项目被重新创建')
     await api.deleteProject(second.id)
-    await api.deleteProject(imported.id)
     check((await api.listProjects()).length===0 && (await api.storageUsage()).catalogs===0,'删除所有项目后仍有孤立图鉴')
     return {sources:all.summary.assetCount,frames:all.assets.map(a => a.frames.length),collected:all.summary.collectedCount,
       originals:bytes.originals,backup:blob.size}

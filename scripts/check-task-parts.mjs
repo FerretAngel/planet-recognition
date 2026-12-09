@@ -266,7 +266,7 @@ async function summarize(server, timestamps, final) {
       .map((category) => [category.name, category.lit]),
   )
   console.log({ frames: frames.length, lineCount, thresholds: defaultThresholds, actual: counts, expected })
-  if (final) assert.deepEqual(counts, expected)
+  if (final) for (const [name, count] of Object.entries(expected)) assert.equal(counts[name], count, name)
 }
 
 if (operation === 'prepare') {

@@ -1,14 +1,17 @@
-/** 在一个项目内串行运行视频和截图，按素材保存证据，独立提交人工收集决定。 */
-import { useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react'
+/** 将项目持久化数据与后台识别事件合并为可订阅的页面视图。 */
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { Catalog } from '../catalog'
+import type { ImportPreview } from '../projects/journal'
 import * as db from '../projects'
+import type { QueueAction } from '../projects/types'
 import { modelVersion } from '../models'
 import type { FrameEvidence } from '../recognition/types'
-import { exportLit, ProjectResultIndex, type ProjectItemResult } from '../tasks/results'
-import { RecognitionTask, type TaskProgress } from '../tasks/scheduler'
-import { loadSettings, maxWorkers, saveSettings, type TaskSettings } from '../tasks/settings'
+import { ProjectResultIndex, type ProjectItemResult } from '../tasks/results'
+import { background, type ProjectEvent } from '../tasks/background'
+import type { TaskProgress } from '../tasks/scheduler'
+import { loadSettings, saveSettings, type Thresholds } from '../tasks/settings'
 import { waitForForeground } from '../tasks/watchdog'
-import { openVideo, type DecodedFrame } from '../video'
+import { openVideo } from '../video'
 
 /** 一次页面发布所需的数据。 */
 interface ProjectView {
@@ -28,10 +31,10 @@ interface ProjectView {
   pendingIds: ReadonlySet<number>
   /** 尚有最后一批结果等待重试保存的素材。 */
   unsavedIds: ReadonlySet<string>
-  /** 所有尚未落盘的证据已经导出了完整备份。 */
-  backedUpUnsaved: boolean
+  /** 当前用户选中的手账及已校验的导入差异。 */
+  importPreview?: ImportPreview & {file:File}
   /** 新添加素材的识别参数。 */
-  settings: TaskSettings
+  settings: Thresholds
   /** 当前素材及其进度。 */
   activeId?: string
   /** 调度器最近一次快照。 */
@@ -95,23 +98,23 @@ class ProjectSession {
   private state: ProjectView
   private index: ProjectResultIndex
   private readonly listeners = new Set<() => void>()
-  private readonly pendingSaves = new Map<string, () => Promise<void>>()
+  private readonly frameIds = new Map<string, Set<number>>()
+  private readonly statusRevisions = new Map<string,number>()
+  private loadingEvents?: Exclude<ProjectEvent, { type: 'refresh' }>[]
+  private loading?: Promise<void>
+  private reloadRequested = false
+  private resultsTimer?: number
   private controller = new AbortController()
-  private engine?: RecognitionTask
-  private stopQueue = false
   private operationCount = 0
 
   /** 使用当前发布词库渲染等待状态，加载完成后换成项目的实际版本。
    * @param {string} id 项目 ID。
    * @param {Catalog} catalog 发布时的词库。
-   * @param {RefObject<HTMLCanvasElement|null>} canvas 实时预览画布。
-   * @param {RefObject<HTMLElement|null>} stamp 当前素材帧信息显示位置。
    */
-  constructor(private readonly id: string, catalog: Catalog, private readonly canvas: RefObject<HTMLCanvasElement | null>,
-    private readonly stamp: RefObject<HTMLElement | null>) {
+  constructor(private readonly id: string, catalog: Catalog) {
     this.index = new ProjectResultIndex(catalog)
     this.state = { catalog, assets: [], results: new Map(), savedAutomatic: new Set(), overrides: {}, settings: loadSettings(), pendingIds: new Set(),
-      unsavedIds: new Set(), backedUpUnsaved: false, running: false, busy: '正在打开项目', error: '' }
+      unsavedIds: new Set(), running: false, busy: '正在打开项目', error: '' }
   }
 
   /** 读取稳定的页面快照。
@@ -167,16 +170,44 @@ class ProjectSession {
     finally { if (!--this.operationCount) this.publish({ busy: '' }) }
   }
 
+  /** 合并并发刷新请求，读取期间继续接收证据，只向最终快照重放一次。
+   * @returns {Promise<void>} 最新读事务及订阅缓存已经合并。
+   */
+  private readProject(): Promise<void> {
+    if (this.loading) {
+      this.reloadRequested = true
+      return this.loading
+    }
+    const signal = this.controller.signal
+    const events = this.loadingEvents ??= []
+    for (const asset of this.state.assets) {
+      if (this.state.unsavedIds.has(asset.id)) events.push({ type: 'unsaved', assetId: asset.id,
+        frames: asset.frames, error: asset.error || '识别结果等待保存。' })
+    }
+    this.loading = (async () => {
+      let project: db.LoadedProject
+      do {
+        this.reloadRequested = false
+        project = await db.loadProject(this.id)
+        if (signal.aborted) return
+      } while (this.reloadRequested)
+      this.rebuild(project.catalog, project.assets)
+      for (const asset of project.assets) this.statusRevisions.set(asset.id,project.summary.revision)
+      // 未结算或在快照之后已落盘的手动编辑优先。
+      const newer = this.state.project && this.state.project.revision > project.summary.revision
+      const overrides = newer ? this.state.overrides : { ...project.overrides }
+      if (!newer) for (const id of this.state.pendingIds) overrides[id] = this.state.overrides[id]
+      this.publish({ project: newer ? this.state.project : project.summary, catalog: project.catalog, overrides, assets: project.assets })
+      this.loadingEvents = undefined
+      for (const event of events) this.receive(event, project.summary.revision)
+    })().finally(() => { this.loading = undefined })
+    return this.loading
+  }
+
   /** 恢复项目或在打开失败后重试。
    * @returns {Promise<boolean>} 是否读到持久化快照。
    */
-  retryLoad = () => this.perform('正在打开项目', async () => {
-    const signal = this.controller.signal
-    const project = await db.loadProject(this.id)
-    if (signal.aborted) return
-    this.rebuild(project.catalog, project.assets)
-    this.publish({ project: project.summary, catalog: project.catalog, overrides: project.overrides, assets: project.assets })
-  })
+  retryLoad = () => this.perform('正在打开项目', () => this.readProject())
 
   /** 在加载或移除某份旧证据后重建索引。
    * @param {Catalog} catalog 项目词库。
@@ -186,7 +217,9 @@ class ProjectSession {
   private rebuild(catalog: Catalog, assets: db.LoadedAsset[]) {
     this.index = new ProjectResultIndex(catalog)
     const savedAutomatic = new Set<number>()
+    this.frameIds.clear()
     for (const asset of assets) {
+      this.frameIds.set(asset.id, new Set(asset.frames.map(frame => frame.index)))
       const saved = asset.automaticIds && new Set(asset.automaticIds)
       saved?.forEach(id => savedAutomatic.add(id))
       for (const frame of asset.frames) this.index.add(asset.id, frame, asset.settings, saved)
@@ -194,13 +227,93 @@ class ProjectSession {
     this.publish({ results: this.index.snapshot(), savedAutomatic })
   }
 
-  /** 挂载并读取项目。
-   * @returns {Function} 卸载时停止调度和素材读取，工作线程返回的结果仍执行收尾。
+  /** 合并实时和重放的证据，限制图鉴结果的发布频率。
+   * @param {db.LoadedAsset} asset 证据所属素材。
+   * @param {FrameEvidence} frame 后台返回的源帧结果。
+   * @returns {void} 每个源帧最多进入索引一次。
+   */
+  private appendFrame(asset: db.LoadedAsset, frame: FrameEvidence): void {
+    let ids = this.frameIds.get(asset.id)
+    if (!ids) {
+      ids = new Set()
+      this.frameIds.set(asset.id, ids)
+    }
+    if (ids.has(frame.index)) return
+    ids.add(frame.index)
+    asset.frames.push(frame)
+    if (!this.index.add(asset.id, frame, asset.settings) || this.resultsTimer !== undefined) return
+    this.resultsTimer = window.setTimeout(() => {
+      this.resultsTimer = undefined
+      this.publish({ results: this.index.snapshot() })
+    }, 200)
+  }
+
+  /** 将订阅事件应用到当前项目。
+   * @param {ProjectEvent} event 后台对当前项目的通知。
+   * @param {number} snapshotRevision 初始化时已经加载的数据库版本。
+   * @returns {void} 更新项目状态和识别结果。
+   */
+  private receive(event: ProjectEvent, snapshotRevision = -1): void {
+    if (event.type === 'refresh') {
+      void this.readProject().catch(error => this.publish({ error: String(error) }))
+      return
+    }
+    if (this.loadingEvents) { this.loadingEvents.push(event); return }
+    if (event.type === 'queue') {
+      const {summary,assetIds,status} = event.update
+      const changed = new Set(assetIds.filter(id => summary.revision > (this.statusRevisions.get(id) ?? -1)))
+      if (changed.size) {
+        for (const id of changed) this.statusRevisions.set(id,summary.revision)
+        this.publish({assets:this.state.assets.map(asset => changed.has(asset.id) ? {...asset,status} : asset)})
+      }
+      this.accept(summary)
+      return
+    }
+    const asset = this.state.assets.find(item => item.id === event.assetId)
+    if (!asset) return
+    if (event.type === 'frame') { this.appendFrame(asset, event.frame); return }
+    const unsavedIds = new Set(this.state.unsavedIds)
+    if (event.type === 'unsaved') {
+      for (const frame of event.frames) this.appendFrame(asset, frame)
+      unsavedIds.add(asset.id)
+      this.updateAsset(asset.id, { status: 'error', error: event.error, frameCount: asset.frames.length })
+      this.publish({ unsavedIds, error: event.error })
+      return
+    }
+    unsavedIds.delete(asset.id)
+    this.publish({ unsavedIds })
+    if (event.summary.revision <= Math.max(snapshotRevision,this.statusRevisions.get(asset.id) ?? -1)) return
+    this.statusRevisions.set(asset.id,event.summary.revision)
+    this.accept(event.summary)
+    this.updateAsset(asset.id, { status: event.status, frameCount: asset.frames.length, error: event.error,
+      elapsedMs: event.elapsedMs ?? asset.elapsedMs })
+  }
+
+  /** 挂载时订阅后台队列，离开项目只释放该视图的监听。
+   * @returns {Function} 解除本项目的订阅。
    */
   mount = () => {
     this.controller = new AbortController()
+    this.loadingEvents = []
+    const sync = () => {
+      const { active, error } = background.snapshot()
+      const current = active?.projectId === this.id ? active : undefined
+      if (current?.progress !== this.state.progress ||
+          current?.assetId !== this.state.activeId || (error && error !== this.state.error)) {
+        this.publish({ running: !!current, progress: current?.progress, activeId: current?.assetId, ...error && { error } })
+      }
+    }
+    const unsubscribe = background.subscribe(sync)
+    const unwatch = background.watchProject(this.id, event => this.receive(event))
+    sync()
     void this.retryLoad()
-    return () => { this.controller.abort(); this.stop() }
+    return () => {
+      unsubscribe()
+      unwatch()
+      window.clearTimeout(this.resultsTimer)
+      this.resultsTimer = undefined
+      this.controller.abort()
+    }
   }
 
   /** 项目重命名即时落盘。
@@ -238,21 +351,25 @@ class ProjectSession {
   }
 
   /** 保存新加入素材使用的参数，已有素材维持独立快照。
-   * @param {TaskSettings} values 用户输入。
+   * @param {Thresholds} values 用户输入。
    * @returns {boolean} 是否通过校验并保存。
    */
-  configure = (values: TaskSettings) => {
-    try { saveSettings(values); this.publish({ settings: values, error: '' }); return true }
+  configure = (values: Thresholds) => {
+    try {
+      saveSettings({ ...values, workers:background.getBudget() })
+      this.publish({ settings: values, error: '' })
+      return true
+    }
     catch (error) { this.publish({ error: String(error) }); return false }
   }
 
   /** 批量添加原件；单份文件出错时继续保存其余文件。
    * @param {File[]} files 视频和截图的选择结果。
-   * @returns {Promise<boolean>} 批次是否完成入队。
+   * @returns {Promise<boolean>} 批次是否完成保存。
    */
   addFiles = async (files: File[]) => {
     if (!files.length || !this.state.project) return false
-    const settings = { ...this.state.settings }
+    const settings = { ...this.state.settings, workers:background.getBudget() }
     const signal = this.controller.signal
     return this.perform('正在添加素材', async () => {
       const errors: string[] = []
@@ -269,177 +386,25 @@ class ProjectSession {
       }
       if (signal.aborted) return
       this.accept(await db.getProjectSummary(this.id))
-      void this.start()
       if (errors.length) throw new Error(errors.join('\n'))
     })
   }
 
-  /** 将预览快照缩放至画布，同时更新对应的帧号和素材时间。
-   * @param {DecodedFrame} source 当前解码帧。
-   * @param {db.LoadedAsset} asset 来源素材。
-   * @returns {void} 完成当前快照的绘制。
+  /** 将一次用户操作限定于选中的素材，由调度器持久化并通知页面。
+   * @param {QueueAction} action 用户选择的队列操作。
+   * @param {string[]} ids 本次单条或批量操作的目标。
+   * @returns {Promise<boolean>} 是否成功提交。
    */
-  private draw(source: DecodedFrame, asset: db.LoadedAsset) {
-    const canvas = this.canvas.current
-    const stamp = this.stamp.current
-    if (!canvas || !stamp) return
-    const scale = Math.min(1, 480 / Math.max(source.frame.displayWidth, source.frame.displayHeight))
-    const width = Math.max(1, Math.round(source.frame.displayWidth * scale))
-    const height = Math.max(1, Math.round(source.frame.displayHeight * scale))
-    if (canvas.width !== width) canvas.width = width
-    if (canvas.height !== height) canvas.height = height
-    canvas.getContext('2d')?.drawImage(source.frame, 0, 0, width, height)
-    stamp.textContent = asset.kind === 'image' ? '截图' : '第 ' + source.index + ' 帧 · ' + (source.timestampUs / 1e6).toFixed(3) + ' 秒'
-  }
+  control = (action: QueueAction, ids: string[]) => this.perform(
+    {start:'正在加入队列',pause:'正在暂停',stop:'正在停止识别'}[action],
+    () => background.control(action,this.id,ids),
+  )
 
-  /** 处理一份素材，按批独立落盘，并在完成、停止或失败时提交剩余证据。
-   * @param {db.LoadedAsset} asset 已入库并具备原件的素材。
-   * @returns {Promise<void>} 该素材的收尾结束。
-   */
-  private async recognize(asset: db.LoadedAsset) {
-    const lease = crypto.randomUUID()
-    this.publish({ activeId: asset.id, progress: undefined })
-    this.accept(await db.saveAssetProgress(this.id, asset.id, 'running', 0, [], undefined, true, lease))
-    let latest: DecodedFrame | undefined
-    let lastDraw = -Infinity
-    let previewTimer: number | undefined
-    let animation: number | undefined
-    /** 在浏览器准备绘制时只取最新一帧，队列里至多保留一个预览句柄。
-     * @returns {void} 当前快照用完即释放。
-     */
-    const paint = () => {
-      animation = undefined
-      if (!latest) return
-      try {
-        this.draw(latest, asset)
-        lastDraw = performance.now()
-      } finally { latest.frame.close(); latest = undefined }
-    }
-    /** 取消待绘制的预览，并归还尚未绘制的句柄。
-     * @returns {void} 后续素材不会显示这份素材的帧。
-     */
-    const clearPreview = () => {
-      window.clearTimeout(previewTimer)
-      if (animation !== undefined) cancelAnimationFrame(animation)
-      previewTimer = animation = undefined
-      latest?.frame.close()
-      latest = undefined
-    }
-    const signal = this.controller.signal
-    signal.addEventListener('abort', clearPreview, { once: true })
-    let dirty = false
-    let saved = 0
-    let pending: Promise<void> | undefined
-    let failedSave = ''
-    // 在其他设备导入的并发数可能高于本机上限。
-    const settings = { ...asset.settings, workers: Math.min(asset.settings.workers, maxWorkers()) }
-    const task = new RecognitionTask(asset.id, asset.original!, this.state.catalog, settings, (progress, frame) => {
-      if (frame) dirty = this.index.add(asset.id, frame, asset.settings) || dirty
-      else if (progress.status !== this.state.progress?.status || progress.recovery !== this.state.progress?.recovery) {
-        if (progress.status === 'pausing' || progress.status === 'paused' || progress.status === 'stopping') clearPreview()
-        this.publish({ progress })
-      }
-    }, frame => {
-      if (signal.aborted || document.hidden) return
-      latest?.frame.close()
-      latest = { ...frame, frame: frame.frame.clone() }
-      if (previewTimer !== undefined || animation !== undefined) return
-      const delay = Math.max(0, Math.ceil(200 - (performance.now() - lastDraw)))
-      previewTimer = window.setTimeout(() => {
-        previewTimer = undefined
-        animation = requestAnimationFrame(paint)
-      }, delay)
-    }, asset.kind)
-    this.engine = task
-    this.updateAsset(asset.id, { status: 'running', automaticIds: undefined, frames: task.frames, frameCount: 0, error: undefined })
-    /** 在 UI 节拍发布摘要。仅访问本次返回的帧。
-     * @returns {void} 更新队列状态及新增证据。
-     */
-    const refresh = () => {
-      this.publish(dirty ? { progress: task.progress, results: this.index.snapshot() } : { progress: task.progress })
-      dirty = false
-    }
-    if (this.canvas.current) this.canvas.current.width = 0
-    if (this.stamp.current) this.stamp.current.textContent = '等待首帧'
-    let lastSave = performance.now()
-    const timer = window.setInterval(() => {
-      refresh()
-      const elapsed = performance.now() - lastSave
-      if (pending || failedSave || task.frames.length === saved || (task.frames.length - saved < 24 && elapsed < 3000)) return
-      const batch = task.frames.slice(saved)
-      pending = db.saveAssetProgress(this.id, asset.id, 'running', task.progress.elapsedMs, batch, undefined, false, lease)
-        .then(summary => { saved += batch.length; lastSave = performance.now(); this.accept(summary) })
-        .catch(error => { failedSave = String(error); task.stop() })
-        .finally(() => { pending = undefined })
-    }, 350)
-    try {
-      if (this.stopQueue || this.controller.signal.aborted) task.stop()
-      const final = await task.run()
-      window.clearInterval(timer)
-      await pending
-      refresh()
-      const status = failedSave ? 'error' : final.status === 'finished' ? 'finished' : final.status === 'stopped' ? 'stopped' : 'error'
-      const error = failedSave || final.error
-      this.updateAsset(asset.id, { status, elapsedMs: final.elapsedMs, error, frameCount: task.frames.length })
-      /** 提交尚未确认成功的剩余证据，重复提交同一帧由数据库去重。
-       * @returns {Promise<void>} 数据库与当前素材结果一致。
-       */
-      const finish = async () => {
-        this.accept(await db.saveAssetProgress(this.id, asset.id, status, final.elapsedMs, task.frames.slice(saved), error, false, lease))
-      }
-      try { await finish() }
-      catch (reason) {
-        this.pendingSaves.set(asset.id, finish)
-        this.publish({ unsavedIds: new Set(this.pendingSaves.keys()), backedUpUnsaved: false })
-        throw new Error('保存素材结果失败，可重试保存或导出项目备份。' + String(reason))
-      }
-    } finally {
-      window.clearInterval(timer)
-      clearPreview()
-      signal.removeEventListener('abort', clearPreview)
-      this.engine = undefined
-    }
-  }
-
-  /** 依次处理有原件的排队素材，单份 OCR 失败仍可处理下一份。
-   * @returns {Promise<void>} 队列已完成或用户停止。
-   */
-  start = async () => {
-    if (this.state.running || this.controller.signal.aborted || this.pendingSaves.size) return
-    this.stopQueue = false
-    this.publish({ running: true })
-    try {
-      while (!this.stopQueue && !this.controller.signal.aborted) {
-        const next = this.state.assets.find(asset => asset.status === 'queued' && asset.original)
-        if (!next) break
-        await this.recognize(next)
-      }
-    } catch (error) { this.publish({ error: String(error) }) }
-    finally { this.publish({ activeId: undefined, progress: undefined, running: false }) }
-  }
-
-  /** 暂停当前素材，等待在途帧。
-   * @returns {void} 调度器负责释放状态。
-   */
-  pause = () => this.engine?.pause()
-  /** 从本次暂停的帧继续。
-   * @returns {void} 无活动任务时直接返回。
-   */
-  resume = () => this.engine?.resume()
-  /** 停止本素材并挂起尚未执行的队列。
-   * @returns {void} 识别返回前仍显示收尾状态。
-   */
-  stop = () => { this.stopQueue = true; this.engine?.stop() }
-
-  /** 重试写入上次失败的尾帧及终态。
+  /** 重试后台保留的未保存结果。
    * @param {string} id 素材 ID。
    * @returns {Promise<boolean>} 是否完成持久化。
    */
-  retrySave = (id: string) => this.perform('正在保存识别结果', async () => {
-    await this.pendingSaves.get(id)?.()
-    this.pendingSaves.delete(id)
-    this.publish({ unsavedIds: new Set(this.pendingSaves.keys()) })
-  })
+  retrySave = (id: string) => this.perform('正在保存识别结果', () => background.command('retrySave', this.id, id))
 
   /** 重新识别异常或中断的素材，仅替换该素材的证据。
    * @param {string} id 素材 ID。
@@ -447,11 +412,10 @@ class ProjectSession {
    */
   retryAsset = (id: string) => this.perform('正在重新排队', async () => {
     const asset = this.state.assets.find(item => item.id === id)
-    if (!asset?.original || this.state.running || this.pendingSaves.has(id)) throw new Error('请等待当前队列和保存完成后重试')
+    if (!asset?.original || this.state.activeId === id || this.state.unsavedIds.has(id)) throw new Error('请等待当前队列和保存完成后重试')
     this.accept(await db.resetAsset(this.id, id))
-    this.updateAsset(id, { automaticIds: undefined, evidenceCleared: undefined, frames: [], frameCount: 0, status: 'queued', error: undefined, elapsedMs: 0 })
-    this.rebuild(this.state.catalog, this.state.assets)
-    void this.start()
+    await this.retryLoad()
+    await background.command('wake', this.id)
   })
 
   /** 将导入备份缺少的原件重新关联到指定素材。
@@ -462,40 +426,56 @@ class ProjectSession {
   relink = (id: string, file: File) => this.perform('正在关联原件', async () => {
     this.accept(await db.relinkAsset(this.id, id, file))
     this.updateAsset(id, { original: file })
+    await background.command('wake', this.id)
   })
 
-  /** 下载项目备份或由六类图鉴组成的收集清单。
-   * @param {boolean} full 是否导出所有素材的证据和项目记录。
-   * @returns {Promise<boolean>} 是否发起下载。
+  /** 导出当前项目的 Wiki 手账文件。
+   * @returns {Promise<boolean>} 是否成功下载。
    */
-  writeExport = (full: boolean) => this.perform('正在导出', async () => {
-    if (this.state.running || this.state.pendingIds.size) throw new Error('请等待识别和收集状态保存后导出')
-    const { project, catalog } = this.state
-    if (!project) throw new Error('项目尚未打开')
-    const pending = this.state.assets.filter(asset => this.pendingSaves.has(asset.id))
-    let blob: Blob
-    if (full) {
-      blob = await db.exportProject(this.id, pending.map(asset => ({ ...asset, original: undefined })))
-    } else if (pending.length) {
-      const entries = catalog.items.map(item => ({ itemId: item.id, lit: this.isCollected(item.id) }))
-      blob = new Blob([JSON.stringify(exportLit(entries, catalog))], { type: 'application/json' })
-    } else blob = await db.exportCollected(this.id)
-    download(blob, project.name + (full ? '-项目备份.json' : '-收集图鉴.json'))
-    if (full && pending.length) this.publish({ backedUpUnsaved: true })
+  writeExport = () => this.perform('正在导出手账', async () => {
+    const {project,unsavedIds} = this.state
+    if (!project || unsavedIds.size) throw new Error('请先保存识别结果再导出手账')
+    download(await db.exportProject(this.id),project.name + '-手账-v4.json')
   })
+
+  /** 比较用户选中的文件与当前项目。
+   * @param {File} file 待导入手账。
+   * @returns {Promise<boolean>} 是否已取得预览。
+   */
+  previewImport = (file:File) => this.perform('正在读取手账', async () => {
+    this.publish({importPreview:undefined})
+    const preview = await db.previewImport(this.id,file)
+    this.publish({importPreview:{...preview,file}})
+  })
+
+  /** 关闭预览并释放文件引用。
+   * @returns {void} 当前项目保持原状态。
+   */
+  cancelImport = () => this.publish({importPreview:undefined})
+
+  /** 将预览过的手账写入原项目并更新图鉴。
+   * @returns {Promise<boolean>} 是否成功更新本地收集状态。
+   */
+  applyImport = () => this.perform('正在导入手账', async () => {
+    const preview = this.state.importPreview
+    if (!preview) return
+    this.cancelImport()
+    await db.importProject(this.id,preview.file,preview.revision)
+    await this.readProject()
+  })
+
 }
 
 /** 在路由生命周期内订阅一个项目。
  * @param {{id:string,catalog:Catalog}} props 项目 ID 和初始化的公开词库。
- * @returns {object} 项目视图、预览和队列控制。
+ * @returns {object} 项目视图和队列控制。
  */
 export function useRecognitionSession({ id, catalog }: { id: string; catalog: Catalog }) {
-  const previewCanvas = useRef<HTMLCanvasElement>(null)
-  const previewStamp = useRef<HTMLSpanElement>(null)
-  const session = useMemo(() => new ProjectSession(id, catalog, previewCanvas, previewStamp), [id, catalog])
+  const session = useMemo(() => new ProjectSession(id, catalog), [id, catalog])
   const state = useSyncExternalStore(session.subscribe, session.snapshot)
   useEffect(session.mount, [session])
-  return { ...state, previewCanvas, previewStamp, rename: session.rename, isCollected: session.isCollected, setCollected: session.setCollected,
-    addFiles: session.addFiles, start: session.start, stop: session.stop, pause: session.pause, resume: session.resume, relink: session.relink,
-    configure: session.configure, retryAsset: session.retryAsset, retryLoad: session.retryLoad, retrySave: session.retrySave, writeExport: session.writeExport }
+  return { ...state, rename: session.rename, isCollected: session.isCollected, setCollected: session.setCollected,
+    addFiles: session.addFiles, control: session.control, relink: session.relink,
+    configure: session.configure, retryAsset: session.retryAsset, retryLoad: session.retryLoad, retrySave: session.retrySave, writeExport: session.writeExport,
+    previewImport:session.previewImport, cancelImport:session.cancelImport, applyImport:session.applyImport }
 }

@@ -98,10 +98,9 @@ try {
   })
   console.log(JSON.stringify({ ...result, counts }, null, 2))
   assert.equal(result.progress.completed, 1838)
-  assert.deepEqual(
-    counts,
-    Object.fromEntries(fixture.categories.filter((c) => c.compareLitCount).map((c) => [c.name, c.lit])),
-  )
+  for (const category of fixture.categories.filter(c => c.compareLitCount)) {
+    assert.equal(counts[category.name], category.lit, category.name)
+  }
 } finally {
   await browser?.close()
   await server.close()

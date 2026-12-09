@@ -4,27 +4,12 @@ import { openDB } from "idb";
 /** 游戏图鉴的首版分类键。 */
 export type Category = "plants" | "creatures" | "materials" | "cooking" | "furniture" | "appearance";
 
-/** 判断大类是否支持从视频或截图自动识别。
- * @param {Category} category Wiki 大分类。
- * @returns {boolean} 是否进入 OCR 词库。
- */
-export function isRecognitionCategory(category: Category): boolean {
-  return category !== "furniture" && category !== "appearance";
-}
-
-/** 从完整项目图鉴中生成识别线程所需的四类快照。
- * @param {Catalog} catalog 项目固定版本的全部图鉴。
- * @returns {Catalog} 包含自动识别分类、词条与 OCR 分组计数的快照。
- */
-export function recognitionCatalog(catalog: Catalog): Catalog {
-  return { ...catalog, categories: catalog.categories.filter(row => isRecognitionCategory(row.key)),
-    items: catalog.items.filter(item => isRecognitionCategory(item.category)) };
-}
-
 /** Wiki 快照中供校对和统计使用的图鉴。 */
 export interface CatalogItem {
   /** Wiki 物品 ID。 */
   id: number;
+  /** Wiki 手账的分组键和字符串 ID。 */
+  journalKey?: [string, string];
   /** 游戏内原名。 */
   name: string;
   /** 大分类键。 */
@@ -39,6 +24,10 @@ export interface CatalogItem {
 export interface Catalog {
   /** 来源 Git 提交。 */
   sha: string;
+  /** Wiki 页面用于手账导出的图鉴数据版本。 */
+  dataVersion?: string;
+  /** 同一 Wiki 提交的资源生成版本，早期快照默认为 1。 */
+  revision?: number;
   /** 分类键及 Wiki 展示名。 */
   categories: Array<{ key: Category; name: string }>;
   /** 全部可收集条目。 */
@@ -60,11 +49,14 @@ export async function loadCatalog(requestedSha?: string): Promise<Catalog> {
   });
   try {
     let sha = requestedSha;
+    let revision = 1;
     if (!sha) {
       try {
         const current = await fetch(import.meta.env.BASE_URL + "catalog/current.json", { cache: "no-cache" });
         if (!current.ok) throw new Error("无法读取图鉴版本");
-        sha = (await current.json()).sha;
+        const version = await current.json();
+        sha = version.sha;
+        revision = version.revision ?? 1;
       } catch (error) {
         sha = await db.get("settings", "current");
         if (!sha) throw error;
@@ -72,14 +64,14 @@ export async function loadCatalog(requestedSha?: string): Promise<Catalog> {
     }
     if (!sha || !/^[0-9a-f]{40}$/.test(sha)) throw new Error("图鉴版本标识无效");
     const cached: Catalog | undefined = await db.get("versions", sha);
-    if (cached) {
+    if (cached && (cached.revision ?? 1) >= revision) {
       if (!requestedSha) await db.put("settings", sha, "current");
       return cached;
     }
-    const response = await fetch(import.meta.env.BASE_URL + "catalog/" + sha + "/catalog.json");
+    const response = await fetch(import.meta.env.BASE_URL + "catalog/" + sha + "/catalog.json" + (revision > 1 ? "?revision=" + revision : ""));
     if (!response.ok) throw new Error("无法取得图鉴版本 " + sha);
     const catalog: Catalog = await response.json();
-    if (catalog.sha !== sha || !catalog.items?.length || !catalog.categories?.length || !catalog.groupTotals) {
+    if (catalog.sha !== sha || (catalog.revision ?? 1) < revision || !catalog.items?.length || !catalog.categories?.length || !catalog.groupTotals) {
       throw new Error("图鉴资源不完整");
     }
     // 完整快照入库后再切换版本，保留历史任务所用快照。

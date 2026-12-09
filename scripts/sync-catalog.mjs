@@ -49,6 +49,8 @@ try {
     execFileSync("git", ["clone", "--depth=1", "--filter=blob:none", "--sparse", remote, checkout], { stdio: "inherit" });
     git("sparse-checkout", "set", "public/data", "src/lib");
   }
+  const revision = 3;
+  const dataVersion = data("meta").dataVersion.id;
   const sha = git("rev-parse", "HEAD").trim();
   const tree = new Map(git("ls-tree", "-r", sha).trimEnd().split("\n").map(line => {
     const [object, path] = line.split("\t");
@@ -63,19 +65,29 @@ try {
   const rows = data("codex").filter(row => supported.has(row.category));
   const gathering = data("gardening");
   const detail = new Map();
+  const journalKeys = new Map();
   for (const row of gathering.gathering) detail.set(row.id, { ...row, subcategory: row.category });
-  for (const row of gathering.flowers) detail.set(row.materialId, { ...row, subcategory: "花卉" });
+  for (const row of gathering.flowers) {
+    detail.set(row.materialId, { ...row, subcategory: "花卉" });
+    journalKeys.set(row.materialId, ["flowers", String(row.plantId)]);
+  }
   for (const crop of gathering.crops) {
-    for (const row of crop.variants) detail.set(row.fruitId, { ...row, subcategory: "作物" });
+    for (const row of crop.variants) {
+      detail.set(row.fruitId, { ...row, subcategory: "作物" });
+      journalKeys.set(row.fruitId, ["crop-variants", String(row.plantId)]);
+    }
   }
   for (const row of data("creatures")) detail.set(row.id, { ...row, subcategory: row.cat });
-  for (const row of data("cooking")) detail.set(row.productId, { ...row, subcategory: row.appliance });
+  for (const row of data("cooking")) {
+    detail.set(row.productId, { ...row, subcategory: row.appliance });
+    journalKeys.set(row.productId, ["cooking", String(row.id)]);
+  }
   for (const row of data("furniture").items) detail.set(row.id, { ...row, subcategory: row.group });
   for (const row of data("appearance").items) detail.set(row.id, { ...row, subcategory: row.category });
   const materials = data("materials");
   const groups = new Map();
   const groupTotals = Object.create(null);
-  for (const row of rows.filter(row => row.category !== "appearance" && row.category !== "furniture" && row.homepageExclusion === "package_separate")) {
+  for (const row of rows.filter(row => row.homepageExclusion === "package_separate")) {
     const members = new Set((row.configuredMembers || []).map(member => member.id));
     const name = row.name.normalize("NFKC").replace(/\s/g, "");
     for (const key of new Set([name, name.replaceAll("·", "")])) {
@@ -95,7 +107,8 @@ try {
     const filename = row.id + extname(icon);
     sources.set(filename, icon);
     const subcategory = row.category === "cooking" ? groups.get(row.id) || topic?.subcategory : topic?.subcategory;
-    return { id: row.id, name: row.name, category: row.category, subcategory: subcategory || labels.get(row.category), icon: "catalog/" + sha + "/icons/" + filename };
+    const journalKey = journalKeys.get(row.id) ?? [row.category === "plants" || row.category === "materials" ? "codex" : row.category, String(row.id)];
+    return { id: row.id, name: row.name, category: row.category, journalKey, subcategory: subcategory || labels.get(row.category), icon: "catalog/" + sha + "/icons/" + filename };
   });
   const version = join(destination, sha);
   mkdirSync(join(version, "icons"), { recursive: true });
@@ -121,9 +134,9 @@ try {
     }
   }
   await Promise.all(Array.from({ length: 8 }, copyIcons));
-  writeFileSync(join(version, "catalog.json"), JSON.stringify({ sha, categories, items, groupTotals }));
+  writeFileSync(join(version, "catalog.json"), JSON.stringify({ sha, revision, dataVersion, categories, items, groupTotals }));
   const pointer = join(destination, "current.json");
-  writeFileSync(pointer + ".tmp", JSON.stringify({ sha }) + "\n");
+  writeFileSync(pointer + ".tmp", JSON.stringify({ sha, revision }) + "\n");
   renameSync(pointer + ".tmp", pointer);
   console.log("图鉴版本 %s，%d 个条目及图标", sha, items.length);
 } finally {

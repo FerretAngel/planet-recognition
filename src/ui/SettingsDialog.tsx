@@ -1,42 +1,47 @@
-/** 配置后续加入项目的素材所使用的阈值和并行度。 */
+/** 使用双滑块配置后续加入素材时应用的识别阈值。 */
 import { useState } from 'react'
-import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@heroui/react'
-import { maxWorkers, validThresholds, type TaskSettings } from '../tasks/settings'
+import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Slider } from '@heroui/react'
+import type { Thresholds } from '../tasks/settings'
 
-/** 设置弹窗的草稿来源和提交行为。 */
+/** 阈值设置弹窗的草稿来源和提交行为。 */
 interface SettingsProps {
-  /** 新素材使用的默认参数。 */
-  initial: TaskSettings
-  /** 返回调用页面。 */
+  /** 新素材使用的默认阈值。 */
+  initial: Thresholds
+  /** 放弃草稿并返回项目。 */
   onDismiss(): void
-  /** 校验通过后交回快照。 */
-  onApply(values: TaskSettings): void
+  /** 提交用户确认的两个阈值。 */
+  onApply(values: Thresholds): void
 }
 
-/** 在独立草稿中校验阈值和并发数量。
- * @param {SettingsProps} props 当前任务设置与提交回调。
- * @returns {JSX.Element} 设置弹窗。
+/** 两个滑块按一个百分点调整，低阈值和高阈值之间至少相差一个刻度。
+ * @param {SettingsProps} props 设置来源和操作回调。
+ * @returns {JSX.Element} 阈值草稿及其保存入口。
  */
 export function SettingsDialog({ initial, onDismiss, onApply }: SettingsProps) {
-  const [high, setHigh] = useState(String(initial.high))
-  const [low, setLow] = useState(String(initial.low))
-  const [workers, setWorkers] = useState(String(initial.workers))
-  const values = { high: Number(high), low: Number(low), workers: Number(workers) }
-  const highValid = high.trim() !== '' && Number.isFinite(values.high) && values.high > 0 && values.high <= 1
-  const valid = high !== '' && low !== '' && validThresholds(values)
-  const limit = maxWorkers()
-  const countValid = Number.isInteger(values.workers) && values.workers >= 1 && values.workers <= limit
-  return <Modal isOpen onClose={onDismiss} placement="auto" scrollBehavior="inside"><ModalContent>
+  const [range, setRange] = useState(() => {
+    const high = Math.max(1, Math.round(initial.high * 100))
+    return [Math.min(high - 1, Math.round(initial.low * 100)), high]
+  })
+  return <Modal isOpen onClose={onDismiss} placement="auto"><ModalContent>
     <ModalHeader>识别设置</ModalHeader>
-    <ModalBody>
-      <Input type="number" inputMode="decimal" label="高置信度阈值" min="0" max="1" step="0.01" value={high} onValueChange={setHigh}
-        isInvalid={!highValid} errorMessage="高阈值须大于 0 且不超过 1。" />
-      <Input type="number" inputMode="decimal" label="低置信度阈值" min="0" max="1" step="0.01" value={low} onValueChange={setLow}
-        isInvalid={low.trim() === '' || values.low < 0 || values.low >= 1 || (highValid && !valid)} errorMessage="请填写 0 至 1 的数值，低阈值须小于高阈值。" />
-      <Input type="number" inputMode="numeric" label="并行 Worker 数" min={1} max={limit} step={1}
-        value={workers} onValueChange={setWorkers} isInvalid={!countValid} errorMessage={'请输入 1 至 ' + limit + ' 的整数。'} />
+    <ModalBody className="gap-4">
+      <Slider label="置信度阈值" minValue={0} maxValue={100} step={1} value={range}
+        getValue={() => ''} onChange={value => {
+          if (!Array.isArray(value)) return
+          const [low, high] = value
+          if (low < high) setRange(value)
+          else if (low !== range[0]) setRange([high - 1, high])
+          else setRange([low, low + 1])
+        }} />
+      <div className="grid grid-cols-2 gap-4 text-small">
+        <div><p className="font-medium">低阈值 <span className="tabular-nums">{range[0]}%</span></p>
+          <p className="mt-1 text-tiny text-default-600">高于此值的匹配可进入识别结果。</p></div>
+        <div><p className="font-medium">高阈值 <span className="tabular-nums">{range[1]}%</span></p>
+          <p className="mt-1 text-tiny text-default-600">彩色图标匹配高于此值时可自动收集。</p></div>
+      </div>
+      <p className="text-tiny text-default-600">应用到之后添加的素材。</p>
     </ModalBody>
     <ModalFooter><Button variant="flat" onPress={onDismiss}>取消</Button>
-      <Button color="primary" isDisabled={!valid || !countValid} onPress={() => onApply(values)}>应用设置</Button></ModalFooter>
+      <Button color="primary" onPress={() => onApply({low:range[0] / 100, high:range[1] / 100})}>应用设置</Button></ModalFooter>
   </ModalContent></Modal>
 }

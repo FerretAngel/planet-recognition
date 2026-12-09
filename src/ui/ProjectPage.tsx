@@ -1,9 +1,9 @@
 /** 在同一项目中管理多份视频和截图、即时收集决定及跨素材识别证据。 */
-import { Alert, Button, Card, CardBody, Chip, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Progress, Spinner } from '@heroui/react'
-import { ArrowLeft, Download, HardDrive, FileImage, FileVideo, Paperclip, Pencil, Plus, Settings } from 'lucide-react'
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Button, Card, CardBody, Chip, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Progress, Spinner, Tooltip, type ButtonProps } from '@heroui/react'
+import { ArrowLeft, Download, Upload, HardDrive, FileImage, FileVideo, Paperclip, Pause, Play, Pencil, Plus, RotateCcw, Save, Settings, Square, type LucideIcon } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { canControl } from '../projects/types'
 import type { Catalog } from '../catalog'
-import type { TaskProgress } from '../tasks/scheduler'
 import type { ProjectObservation } from '../tasks/results'
 import { EvidenceDialog } from './EvidenceDialog'
 import { formatBytes } from './ProjectsPage'
@@ -26,7 +26,17 @@ interface PageProps {
 
 const phases = { initializing: '准备识别', running: '识别中', pausing: '正在暂停', paused: '已暂停',
   stopping: '正在停止', stopped: '已停止', error: '识别失败', finished: '已完成' }
-const assetStatus = { queued: '排队中', running: '识别中', finished: '已完成', stopped: '已停止', error: '失败' }
+const assetStatus = { ready: '准备就绪', queued: '排队中', running: '识别中', paused: '已暂停', finished: '已完成', stopped: '已停止', error: '失败' }
+
+/** 素材行中的图标操作，名称同时用于悬停提示和读屏。
+ * @param {object} props 操作名称、图标和 HeroUI 按钮属性。
+ * @returns {JSX.Element} 可通过键盘或指针操作的图标按钮。
+ */
+function AssetAction({ label, icon: Icon, ...props }: Pick<ButtonProps, 'color' | 'isDisabled' | 'onPress'> & { label: string; icon: LucideIcon }) {
+  return <Tooltip content={label}>
+    <Button {...props} size="sm" variant="flat" isIconOnly aria-label={label}><Icon size={16} aria-hidden /></Button>
+  </Tooltip>
+}
 
 /** 格式化识别耗时和源视频时长。
  * @param {number} ms 毫秒数。
@@ -36,46 +46,6 @@ function duration(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000))
   return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒'
 }
-
-/** 独立展示时间变化的预览和进度。
- * @param {object} props 当前素材、绘图引用和队列操作。
- * @returns {JSX.Element} 预览、进度及暂停和终止动作。
- */
-const LiveProgress = memo(function LiveProgress({ progress, view, stop }: {
-  progress?: TaskProgress; view: ReturnType<typeof useRecognitionSession>; stop(): void
-}) {
-  const phase = progress?.status ?? 'initializing'
-  const total = progress?.total
-  const completed = progress?.completed ?? 0
-  const paused = phase === 'paused' || phase === 'pausing'
-  let remaining = '估算中'
-  if (paused) remaining = '已暂停'
-  else if (progress?.recovery) remaining = '恢复后估算'
-  else if (phase !== 'initializing' && total == null) remaining = '总帧数未知'
-  else if (progress?.remainingMs != null) remaining = duration(progress.remainingMs)
-  return <section className="grid gap-4 rounded-large bg-default-100 p-3 sm:p-4 md:grid-cols-2" aria-label="识别进度">
-    <figure className="grid min-w-0 content-start gap-1">
-      <canvas ref={view.previewCanvas} aria-label="实时识别画面" className="aspect-video max-h-56 w-full rounded-medium bg-default-200 object-contain" />
-      <figcaption ref={view.previewStamp} className="text-tiny tabular-nums text-default-600">等待首帧</figcaption>
-    </figure>
-    <div className="grid content-start gap-3">
-      <div className="flex items-center justify-between gap-2"><strong>{phases[phase]}</strong>
-        <span className="text-small tabular-nums">{completed}{total != null ? ' / ' + total : ''} 帧</span></div>
-      <Progress size="sm" aria-label="当前素材识别进度" isIndeterminate={total == null} value={total ? completed / total * 100 : 0} />
-      <dl className="grid grid-cols-2 gap-2 text-small">
-        {([['预计剩余', remaining], ['已用时间', duration(progress?.elapsedMs ?? 0)],
-          ['处理速度', progress?.fps == null ? '—' : progress.fps.toFixed(1) + ' 帧/秒'], ['工作线程', String(progress?.workers ?? 0)]] as const).map(([name,value]) =>
-          <div key={name}><dt className="text-default-600">{name}</dt><dd className="font-medium tabular-nums">{value}</dd></div>)}
-      </dl>
-      {progress?.recovery && <Alert role="status" color="warning" description={progress.recovery} />}
-      <div className="flex flex-wrap gap-2">
-        {phase === 'paused' ? <Button size="sm" color="primary" onPress={view.resume}>继续识别</Button>
-          : <Button size="sm" color="primary" isDisabled={phase !== 'running'} onPress={view.pause}>暂停识别</Button>}
-        <Button size="sm" color="danger" variant="flat" isDisabled={phase === 'stopping'} onPress={stop}>停止识别</Button>
-      </div>
-    </div>
-  </section>
-})
 
 /** 展示项目详情，素材运行期间仍可在图鉴网格中直接校对。
  * @param {PageProps} props 项目标识、目录和页面导航。
@@ -87,20 +57,19 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
   const [draftName, setDraftName] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
-  const [stopOpen, setStopOpen] = useState(false)
+  const [stopTarget, setStopTarget] = useState<{ids:string[]; name?:string}>()
   const [selected, setSelected] = useState<{ name: string; observations: readonly ProjectObservation[] }>()
+  const journalInput = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const linkInput = useRef<HTMLInputElement>(null)
   const linkTarget = useRef('')
   const actions = useRef(view)
   useLayoutEffect(() => { actions.current = view }, [view])
   useLayoutEffect(() => {
-    const blocking = running ? '请先停止识别，再离开当前项目。'
-      : unsavedIds.size && !view.backedUpUnsaved ? '还有识别证据未保存，请重试保存或导出项目备份后再离开。'
-      : busy || pendingIds.size ? '项目正在写入，请稍候再离开。' : ''
+    const blocking = unsavedIds.size ? '还有识别证据未保存，请先重试保存。' : busy || pendingIds.size ? '项目正在写入，请稍候再离开。' : ''
     setBlock(blocking)
     return () => setBlock('')
-  }, [setBlock, running, busy, pendingIds.size, unsavedIds.size, view.backedUpUnsaved])
+  }, [setBlock, busy, pendingIds.size, unsavedIds.size])
   const byId = useMemo(() => new Map(view.catalog.items.map(item => [item.id, item])), [view.catalog])
   const inspect = useCallback((itemId: number) => {
     const result = actions.current.results.get(itemId)
@@ -117,9 +86,10 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
     }
     return ids
   }, [view.savedAutomatic, results, overrides])
-  const active = assets.find(asset => asset.id === view.activeId)
-  const queued = assets.filter(asset => asset.status === 'queued').length
-  const canExport = !busy && !running && !pendingIds.size
+  const startIds = assets.filter(asset => asset.original && !unsavedIds.has(asset.id) && canControl(asset,'start')).map(asset => asset.id)
+  const pauseIds = assets.filter(asset => canControl(asset,'pause')).map(asset => asset.id)
+  const stopIds = assets.filter(asset => canControl(asset,'stop')).map(asset => asset.id)
+  const canTransfer = !busy && !running && !pendingIds.size && !unsavedIds.size
   return <main className="workspace">
     <header className="grid min-w-0 gap-1">
       <div className="flex items-center justify-between gap-2"><Button size="sm" variant="light" className="w-fit min-w-0 justify-start gap-1 px-0 text-default-600" startContent={<ArrowLeft size={15} />}
@@ -141,9 +111,16 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
           <div><p className="text-small text-default-600">已收集</p>
             <strong className="text-3xl font-semibold tabular-nums">{collected.size}</strong>
             <span className="ml-1 text-small text-default-600">/ {view.catalog.items.length} 项</span></div>
-          <div className="flex flex-wrap gap-2"><Button size="sm" variant="flat" isDisabled={!canExport}
-            startContent={<Download size={14} />} onPress={() => view.writeExport(false)}>导出收集清单</Button>
-            <Button size="sm" variant="flat" isDisabled={!canExport} onPress={() => view.writeExport(true)}>导出项目备份</Button></div>
+          <div className="flex flex-wrap gap-2">
+            <input hidden ref={journalInput} type="file" accept=".json,application/json" aria-label="选择 Wiki 手账文件" onChange={event => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) void view.previewImport(file)
+            }} />
+            <Button size="sm" variant="flat" isDisabled={!canTransfer} startContent={<Upload size={14} />}
+              onPress={() => journalInput.current?.click()}>导入</Button>
+            <Button size="sm" variant="flat" isDisabled={!canTransfer} startContent={<Download size={14} />}
+              onPress={view.writeExport}>导出</Button></div>
         </div>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-divider pt-3 text-small tabular-nums">
           <strong>项目占用 {formatBytes(project.bytes.total)}</strong>
@@ -155,7 +132,7 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-baseline gap-2 text-lg font-semibold">
           识别素材 <span className="text-small font-normal text-default-600">{assets.length} 份</span></h2>
           <div className="flex gap-2">
-            <Button size="sm" variant="flat" isIconOnly aria-label="识别设置" isDisabled={running || !!busy} onPress={() => setSettingsOpen(true)}><Settings size={16} /></Button>
+            <Button size="sm" variant="flat" isIconOnly aria-label="识别设置" isDisabled={!!busy} onPress={() => setSettingsOpen(true)}><Settings size={16} /></Button>
             <Button size="sm" color="primary" isDisabled={!!busy} startContent={<Plus size={15} />} onPress={() => fileInput.current?.click()}>添加素材</Button>
           </div></div>
         <input ref={fileInput} type="file" multiple hidden aria-label="选择视频或截图" accept="image/*,video/*,.mp4,.mov,.webm,.mkv" onChange={event => {
@@ -169,34 +146,64 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
           if (file && linkTarget.current) void view.relink(linkTarget.current, file)
         }} />
         {!assets.length && <p className="text-small text-default-600">可一次添加多个视频或截图，也可直接在下方标记收集。</p>}
-        {running && <><strong className="break-all text-small">{active?.name}</strong>
-          <LiveProgress view={view} progress={view.progress} stop={() => setStopOpen(true)} /></>}
-        {!!queued && !running && <Button size="sm" className="self-start" variant="flat" color="primary" isDisabled={!!busy}
-          onPress={view.start}>开始队列（{queued}）</Button>}
+        {!!assets.length && <div role="group" aria-label="项目任务操作" className="flex flex-wrap gap-2">
+          <Button size="sm" variant="flat" color="primary" startContent={<Play size={14} />} isDisabled={!!busy || !startIds.length}
+            onPress={() => view.control('start',startIds)}>全部开始</Button>
+          <Button size="sm" variant="flat" startContent={<Pause size={14} />} isDisabled={!!busy || !pauseIds.length}
+            onPress={() => view.control('pause',pauseIds)}>全部暂停</Button>
+          <Button size="sm" variant="flat" color="danger" startContent={<Square size={14} />} isDisabled={!!busy || !stopIds.length}
+            onPress={() => setStopTarget({ids:stopIds})}>全部停止</Button>
+        </div>}
         {!!assets.length && <ul className="grid min-w-0 divide-y divide-divider" aria-label="项目素材">
           {assets.map(asset => {
             const current = running && view.activeId === asset.id
-            const interrupted = !current && asset.status === 'running'
-            return <li key={asset.id} className="flex flex-wrap items-center gap-2 py-2.5">
-              {asset.kind === 'image' ? <FileImage size={18} className="shrink-0 text-default-500" /> : <FileVideo size={18} className="shrink-0 text-default-500" />}
-              <div className="min-w-28 flex-1"><p className="break-all text-sm font-medium">{asset.name}</p>
-                <p className="text-tiny text-default-600">{asset.kind === 'image' ? '截图' : '视频 · ' + duration(asset.duration * 1000)}
-                  {' · '}{formatBytes(asset.size)} · 已处理 {current ? view.progress?.completed ?? asset.frameCount : asset.frameCount} 帧</p>
-                {asset.error && <p className="break-words text-tiny text-danger">{asset.error}</p>}
+            const progress = current ? view.progress : undefined
+            const total = progress?.total
+            const FileIcon = asset.kind === 'image' ? FileImage : FileVideo
+            return <li key={asset.id} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-3">
+              <FileIcon size={18} className="text-default-500" aria-label={asset.kind === 'image' ? '截图' : '视频'} role="img" />
+              <div className="min-w-0">
+                <p title={asset.name} className="truncate text-sm font-medium">{asset.name}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-tiny tabular-nums text-default-600">
+                  <Chip size="sm" variant="flat" color={asset.status === 'finished' ? 'success' : asset.status === 'error' ? 'danger' : current ? 'primary' : 'default'}>
+                    {progress?.recovery ? '恢复中' : progress ? phases[progress.status] : assetStatus[asset.status]}</Chip>
+                  {asset.kind === 'video' && <span>{duration(asset.duration * 1000)}</span>}
+                  <span>{formatBytes(asset.size)}</span>
+                  <span>已处理 {progress?.completed ?? asset.frameCount}{total != null && ' / ' + total} 帧</span>
+                </div>
+                {current && <Progress size="sm" className="mt-1.5" aria-label="当前素材识别进度"
+                  isIndeterminate={total == null} value={total ? (progress?.completed ?? 0) / total * 100 : 0} />}
               </div>
-              <Chip size="sm" variant="flat" color={asset.status === 'finished' ? 'success' : asset.status === 'error' ? 'danger' : current ? 'primary' : 'default'}>
-                {current && view.progress ? phases[view.progress.status] : interrupted ? '上次运行未结束' : assetStatus[asset.status]}</Chip>
-              {!asset.original && <Button size="sm" variant="flat" isDisabled={!!busy} startContent={<Paperclip size={14} />}
-                onPress={() => { linkTarget.current = asset.id; linkInput.current?.click() }}>关联原素材</Button>}
-              {unsavedIds.has(asset.id) ? <Button size="sm" variant="flat" isDisabled={!!busy} onPress={() => view.retrySave(asset.id)}>重试保存</Button>
-                : !!asset.original && (interrupted || asset.status === 'stopped' || asset.status === 'error') &&
-                  <Button size="sm" variant="flat" isDisabled={running || !!busy} onPress={() => view.retryAsset(asset.id)}>重新识别</Button>}
+              <div className="flex items-center gap-1">
+                {asset.original && !unsavedIds.has(asset.id) && canControl(asset,'start') &&
+                  <AssetAction label={asset.status === 'paused' ? '继续' : '开始'} icon={Play} color="primary" isDisabled={!!busy || current}
+                    onPress={() => view.control('start',[asset.id])} />}
+                {canControl(asset,'pause') && <AssetAction label="暂停识别" icon={Pause} isDisabled={!!busy}
+                  onPress={() => view.control('pause',[asset.id])} />}
+                {canControl(asset,'stop') && <AssetAction label="停止识别" icon={Square} color="danger" isDisabled={!!busy}
+                  onPress={() => setStopTarget({ids:[asset.id],name:asset.name})} />}
+                {!asset.original && <AssetAction label="关联原素材" icon={Paperclip} isDisabled={!!busy}
+                  onPress={() => { linkTarget.current = asset.id; linkInput.current?.click() }} />}
+                {unsavedIds.has(asset.id) ? <AssetAction label="重试保存" icon={Save} isDisabled={!!busy} onPress={() => view.retrySave(asset.id)} />
+                  : !!asset.original && (asset.status === 'stopped' || asset.status === 'error' || (asset.status === 'paused' && asset.evidenceCleared)) &&
+                    <AssetAction label="重新识别" icon={RotateCcw} isDisabled={current || !!busy} onPress={() => view.retryAsset(asset.id)} />}
+              </div>
+              {asset.error && <p className="col-start-2 col-end-4 break-words text-tiny text-danger">{asset.error}</p>}
             </li>
           })}
         </ul>}
       </CardBody></Card>
       <ResultBrowser catalog={view.catalog} results={results} collected={collected} pendingIds={pendingIds} onCollect={collect} onInspect={inspect} />
     </>}
+    {view.importPreview && <Modal isOpen onClose={view.cancelImport} placement="auto"><ModalContent>
+      <ModalHeader>导入 Wiki 手账</ModalHeader><ModalBody>
+        <p className="break-words">将「{view.importPreview.file.name}」应用到项目「{project?.name}」。</p>
+        <p>收集进度将新增 {view.importPreview.added} 项，移除 {view.importPreview.removed} 项，导入后共 {view.importPreview.total} 项。</p>
+        <p className="text-small text-default-600">格式 v{view.importPreview.version} · 文件数据版本 {view.importPreview.dataVersion ?? '未记录'} · 项目数据版本 {view.catalog.dataVersion ?? '未记录'}</p>
+        <p className="text-small text-default-600">文件中的心愿单、材料清单、生物星级及其他专题记录也将替换项目内的手账数据。</p>
+      </ModalBody><ModalFooter><Button variant="flat" onPress={view.cancelImport}>取消</Button>
+        <Button color="primary" isDisabled={!canTransfer} onPress={view.applyImport}>确认导入</Button></ModalFooter>
+    </ModalContent></Modal>}
     {draftName !== null && <Modal isOpen onClose={() => setDraftName(null)} placement="auto"><ModalContent>
       <form onSubmit={async event => { event.preventDefault(); if (draftName.trim() && await view.rename(draftName.trim())) setDraftName(null) }}>
         <ModalHeader>重命名项目</ModalHeader><ModalBody><Input label="项目名称" autoFocus value={draftName} onValueChange={setDraftName} isRequired /></ModalBody>
@@ -205,12 +212,14 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
     </ModalContent></Modal>}
     {settingsOpen && <SettingsDialog initial={view.settings} onDismiss={() => setSettingsOpen(false)}
       onApply={settings => { if (view.configure(settings)) setSettingsOpen(false) }} />}
-    {storageOpen && project && <StorageDialog project={project} assets={assets} blocked={!canExport || unsavedIds.size > 0} onClose={() => setStorageOpen(false)} />}
+    {storageOpen && project && <StorageDialog project={project} assets={assets} blocked={!canTransfer} onClose={() => setStorageOpen(false)} />}
     {selected && <EvidenceDialog name={selected.name} observations={selected.observations} assets={assets} onDismiss={() => setSelected(undefined)} />}
-    <Modal isOpen={stopOpen} onClose={() => setStopOpen(false)} placement="auto"><ModalContent>
-      <ModalHeader>停止识别？</ModalHeader><ModalBody>当前素材已返回的证据会保留，剩余素材将等待下次启动队列。</ModalBody>
-      <ModalFooter><Button variant="flat" onPress={() => setStopOpen(false)}>取消</Button>
-        <Button color="danger" onPress={() => { setStopOpen(false); view.stop() }}>确认停止</Button></ModalFooter>
+    <Modal isOpen={!!stopTarget} onClose={() => setStopTarget(undefined)} placement="auto"><ModalContent>
+      <ModalHeader>{stopTarget?.name ? '停止这份素材的识别？' : '停止所选任务？'}</ModalHeader>
+      <ModalBody><p className="break-words">{stopTarget?.name ? '素材：' + stopTarget.name : '将停止本项目的 ' + (stopTarget?.ids.length ?? 0) + ' 个任务。'}</p>
+        <p>已返回的识别证据和收集结果会保留。</p></ModalBody>
+      <ModalFooter><Button variant="flat" onPress={() => setStopTarget(undefined)}>取消</Button>
+        <Button color="danger" onPress={() => { if (stopTarget) void view.control('stop',stopTarget.ids); setStopTarget(undefined) }}>确认停止</Button></ModalFooter>
     </ModalContent></Modal>
   </main>
 }

@@ -1,5 +1,5 @@
 /** 使用任务 Wiki 词库对每个文字框匹配，并按同帧进度数字排除分组标题。 */
-import { isRecognitionCategory, type Catalog } from '../catalog'
+import type { Catalog } from '../catalog'
 import type { LineEvidence, OcrLine } from './types'
 
 /** 规范化条目名及 OCR 名称。
@@ -48,7 +48,6 @@ function decimalText(value: string): string {
 export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvidence[] {
   const names = new Map<string, number[]>()
   for (const item of catalog.items) {
-    if (!isRecognitionCategory(item.category)) continue
     const key = normalize(item.name)
     const entries = names.get(key) ?? []
     entries.push(item.id)
@@ -56,7 +55,7 @@ export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvide
   }
   for (const ids of names.values()) ids.sort((a, b) => a - b)
   const dictionary = [...names.keys()].map(key => ({ key, letters: [...key] }))
-  const controls = new Set(['万象收藏', '当前收藏值', '家具', '服饰', '作物', '采摘材料', '环境植物', '水生生物', '陆地生物', '海岸生物',
+  const controls = new Set(['万象收藏', '当前收藏值', '作物', '采摘材料', '环境植物', '水生生物', '陆地生物', '海岸生物',
     ...catalog.categories.map(row => row.name)])
   /** 匹配所有原始行，再使用相邻进度数字复核同名分组。
    * @param {OcrLine[]} lines 同一帧的所有 OCR 行。

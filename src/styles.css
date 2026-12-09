@@ -26,3 +26,20 @@ html { scrollbar-gutter: stable; }
 .workspace { width: min(100%, 64rem); margin-inline: auto; padding: clamp(16px, 3vw, 32px); padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .page-heading { display: flex; align-items: center; gap: .75rem; }
 .page-heading h1 { font-weight: 700; font-size: clamp(1.4rem, 3vw, 1.9rem); }
+
+.background-tasks {
+  position: fixed;
+  left: max(.9rem, env(safe-area-inset-left));
+  bottom: max(.9rem, env(safe-area-inset-bottom));
+  z-index: 30;
+}
+
+.catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: .75rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .catalog-filter-results { animation: catalog-filter-in 140ms ease-out; }
+  @keyframes catalog-filter-in { from { opacity: .6; } to { opacity: 1; } }
+}

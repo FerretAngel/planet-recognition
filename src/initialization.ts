@@ -1,6 +1,7 @@
 /** 检查当前构建和浏览器能力，在有时限的独立线程中验证模型。 */
 import { loadCatalog, type Catalog } from './catalog'
-import { foregroundTimeout, waitForForeground } from './tasks/watchdog'
+import { background } from './tasks/background'
+import { waitForForeground } from './tasks/watchdog'
 
 declare const __BUILD_ID__: string
 
@@ -50,35 +51,11 @@ export async function initializeApp(progress: (message: string) => void, signal:
   progress('正在读取图鉴数据')
   const catalog = await waitForForeground(loadCatalog(), { milliseconds: 120_000, signal, message: '读取图鉴数据超时，请检查网络和浏览器存储后重试。' })
   progress('正在检查本地推理能力')
-  const worker = new Worker(new URL('./init.worker.ts', import.meta.url), { type: 'module' })
-  let cancel: (() => void) | undefined
-  let abort: (() => void) | undefined
   try {
-    await new Promise<void>((resolve, reject) => {
-      /** 每个资源加载或模型验证进展都获得新的前台等待时间。
-       * @returns {void} 更新本阶段定时器。
-       */
-      function arm() {
-        cancel?.()
-        cancel = foregroundTimeout(120_000, () => reject(new Error('模型准备长时间没有响应，请检查网络后重新检查。')))
-      }
-      abort = () => reject(new Error('初始化已取消'))
-      signal.addEventListener('abort', abort, { once: true })
-      if (signal.aborted) { abort(); return }
-      worker.onmessage = ({ data }) => {
-        if (data.error) reject(data.stage === 'runtime' ? new BrowserCompatibilityError([data.error]) : new Error(data.error))
-        else if (data.ready) resolve()
-        else if (typeof data.message === 'string') { progress(data.message); arm() }
-      }
-      worker.onerror = event => reject(new Error(event.message || '推理线程启动失败，请重新检查。'))
-      worker.onmessageerror = () => reject(new Error('无法读取推理线程的响应，请重新检查。'))
-      arm()
-      worker.postMessage('initialize')
-    })
-    return catalog
-  } finally {
-    cancel?.()
-    if (abort) signal.removeEventListener('abort', abort)
-    worker.terminate()
+    await background.initialize(progress)
+  } catch (error) {
+    if ((error as {incompatible?: boolean})?.incompatible) throw new BrowserCompatibilityError([String(error)])
+    throw error
   }
+  return catalog
 }

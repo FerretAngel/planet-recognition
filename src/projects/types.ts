@@ -6,7 +6,39 @@ import type { TaskSettings } from '../tasks/settings'
 /** 素材对应的输入类型。 */
 export type AssetKind = 'video' | 'image'
 /** 可独立恢复的素材识别状态。 */
-export type AssetStatus = 'queued' | 'running' | 'finished' | 'stopped' | 'error'
+export type AssetStatus = 'ready' | 'queued' | 'running' | 'paused' | 'finished' | 'stopped' | 'error'
+/** 用户在素材行或项目工具栏发出的队列操作。 */
+export type QueueAction = 'start' | 'pause' | 'stop'
+
+/** 根据当前持久化状态判断一次队列操作是否有效。
+ * @param {ProjectAsset} asset 正在操作的素材。
+ * @param {QueueAction} action 用户选择的操作。
+ * @returns {boolean} 素材是否处于允许转换的状态。
+ */
+export function canControl(asset: ProjectAsset, action: QueueAction): boolean {
+  if (action === 'start') return !asset.evidenceCleared && (asset.status === 'ready' || asset.status === 'paused')
+  return asset.status === 'queued' || asset.status === 'running' || (action === 'stop' && asset.status === 'paused')
+}
+
+/** 一次已提交的单条或批量队列操作。 */
+export interface QueueUpdate {
+  /** 提交后的项目统计。 */
+  summary: ProjectSummary
+  /** 发生转换的素材标识。 */
+  assetIds: string[]
+  /** 这些素材的新状态。 */
+  status: 'queued' | 'paused' | 'stopped'
+  /** 需要中断的在途执行者，按运行凭证定位。 */
+  interrupts: string[]
+}
+
+/** 调度器回包包含事务实际保留的状态，防止迟到的帧覆盖暂停决定。 */
+export interface ProgressReceipt {
+  /** 提交后的项目统计。 */
+  summary: ProjectSummary
+  /** 提交后的素材状态。 */
+  status: AssetStatus
+}
 /** 按图鉴 ID 记录明确人工决定，false 也覆盖以后新增的彩色证据。 */
 export type CollectionOverrides = Record<string, boolean>
 
@@ -100,6 +132,28 @@ export interface LoadedAsset extends ProjectAsset {
   frames: FrameEvidence[]
 }
 
+/** 可恢复的队列条目，无需加载原片与各帧证据即可排序。 */
+export interface QueuedJob {
+  /** 排队时显示的项目名称。 */
+  projectName?: string
+  /** 素材所在的项目。 */
+  projectId: string
+  /** 素材在项目内的标识。 */
+  assetId: string
+  /** 用于显示任务的文件名。 */
+  name: string
+  /** 加入队列的 Unix 毫秒时间。 */
+  createdAt: number
+}
+
+/** 调度器领取一份素材所需的数据。 */
+export interface LoadedJob {
+  /** 素材、原始文件和已提交的证据。 */
+  asset: LoadedAsset
+  /** 该项目创建时固定的图鉴。 */
+  catalog: Catalog
+}
+
 /** 一次一致性读取获得的完整项目。 */
 export interface LoadedProject {
   /** 当前列表及空间摘要。 */
@@ -131,14 +185,17 @@ export type CleanupTarget = { kind: 'original'; assetId: string } | { kind: 'evi
 export type DataRequest =
   | { op: 'create'; catalog: Catalog }
   | { op: 'home'; catalogSha: string; lastId: string | null }
-  | { op: 'list' | 'usage' }
-  | { op: 'load' | 'summary' | 'delete' | 'collected'; id: string }
+  | { op: 'list' | 'usage' | 'queue' }
+  | { op: 'job'; id: string; assetId: string }
+  | { op: 'control'; id: string; action: QueueAction; assetIds: string[] }
+  | { op: 'load' | 'summary' | 'delete'; id: string }
   | { op: 'cleanup'; id: string; target: CleanupTarget; revision: number }
   | { op: 'rename'; id: string; name: string }
   | { op: 'collect'; id: string; itemId: number; collected: boolean }
   | { op: 'add'; id: string; file: File; kind: AssetKind; meta: AssetMeta; settings: TaskSettings; modelVersion: string }
-  | { op: 'progress'; id: string; assetId: string; status: AssetStatus; elapsedMs: number; frames: FrameEvidence[]; error?: string; claim: boolean; lease?: string }
+  | { op: 'progress'; id: string; assetId: string; status: AssetStatus; elapsedMs: number; frames: FrameEvidence[]; error?: string; claim: boolean; lease?: string; recover?: boolean; reportStatus?: boolean }
   | { op: 'reset'; id: string; assetId: string }
   | { op: 'relink'; id: string; assetId: string; file: File }
-  | { op: 'export'; id: string; localAssets?: LoadedAsset[] }
-  | { op: 'import'; file: Blob }
+  | { op: 'export'; id: string }
+  | { op: 'previewImport'; id: string; file: Blob }
+  | { op: 'import'; id: string; file: Blob; revision: number }
