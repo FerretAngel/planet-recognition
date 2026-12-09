@@ -1,0 +1,46 @@
+{
+  "name": "planet-recognition",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "python3 scripts/prepare-models.py && vite",
+    "build": "python3 scripts/prepare-models.py && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "prepare:models": "python3 scripts/prepare-models.py",
+    "check:foundation": "node scripts/check-foundation.mjs",
+    "sync:catalog": "node scripts/sync-catalog.mjs",
+    "check:recognition": "node scripts/check-recognition.mjs",
+    "check:task": "node scripts/check-task.mjs",
+    "check:history": "node scripts/check-history.mjs",
+    "check:ui": "node scripts/check-ui.mjs",
+    "check:task:parts": "node scripts/check-task-parts.mjs",
+    "check:task:colors": "node scripts/check-task-colors.mjs"
+  },
+  "dependencies": {
+    "@heroui/react": "^2.8.10",
+    "@heroui/theme": "^2.4.26",
+    "@noble/hashes": "^2.5.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-virtual": "^3.14.32",
+    "@techstark/opencv-js": "4.11.0-release.1",
+    "clipper-lib": "6.4.2",
+    "framer-motion": "^12.43.0",
+    "idb": "^8.0.3",
+    "lucide-react": "^1.89.0",
+    "mediabunny": "^1.30.0",
+    "onnxruntime-web": "1.22.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.3.5",
+    "yaml": "^2.8.0"
+  },
+  "devDependencies": {
+    "@types/clipper-lib": "^6.4.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "playwright-core": "^1.56.1",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0"
+  }
+}
