@@ -1,21 +1,27 @@
 /** 浏览器验收入口：按原片显示顺序解码，用原始 OCR 文字框调用产品的 HSV 图标判定。 */
 import cvReady from '@techstark/opencv-js'
-import { openVideo, readFrames } from '../src/video'
-import { attachColors } from '../src/recognition/color'
-import { MatScope } from '../src/recognition/vision'
+import { openVideo, readFrames } from '../../src/video'
+import { attachColors } from '../../src/recognition/color'
+import { MatScope } from '../../src/recognition/vision'
+
+import type { FrameEvidence } from '../../src/recognition/types'
+declare const window: Window & {
+  readOriginalBatch(start: number, count: number): Promise<FrameEvidence[]>
+  writeReplayedBatch(batch: FrameEvidence[]): Promise<void>
+}
 
 /** 在同一份原视频上重算颜色。按批次传输证据，每次只保留单张解码画面。
  * @param {File} file 用户提供的真实原片。
  * @param {number[]} timestamps 正式逐帧解码器采集的原片微秒时间戳。
  * @returns {Promise<number>} 重新取色的帧数。
  */
-export async function replayColors(file, timestamps) {
+export async function replayColors(file: File, timestamps: number[]) {
   const cv = await cvReady
   const video = await openVideo(file)
   const canvas = new OffscreenCanvas(1, 1)
-  const context = canvas.getContext('2d', { willReadFrequently: true })
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
   let completed = 0
-  let batch = []
+  let batch: FrameEvidence[] = []
   try {
     for await (const source of readFrames(video)) {
       const scope = new MatScope()

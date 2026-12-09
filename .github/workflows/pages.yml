@@ -3,10 +3,12 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: github-pages
+  group: github-pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -18,27 +20,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: '10.30.3'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: pnpm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - id: pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test:unit
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - run: pnpm test:browser
       - name: Build static site
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: pnpm run build --base "${PAGES_BASE_PATH}/"
+      - name: Verify OCR with the public sample
+        env:
+          RECORDING_PATH: tests/fixtures/three-frames.mp4
+        run: pnpm test:recordings foundation
       - uses: actions/upload-pages-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           path: dist
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:

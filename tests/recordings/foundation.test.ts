@@ -1,46 +1,47 @@
 /** 在真实 Chromium 中检查本地录屏逐帧读取、模型缓存和两段推理。 */
-import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createServer } from 'vite'
+import { assert } from 'vitest'
+import { test, serve } from '../browser-fixtures.ts'
+import { recordingPath } from '../recording.ts'
 
-const videoPath = resolve(process.argv[2] ?? 'input/PixPin_2026-12-08_16-49-03.mp4')
-const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false },
-  optimizeDeps: { include: ['idb', 'yaml', 'mediabunny', 'onnxruntime-web/webgpu'] },
-  logLevel: 'warn' })
-let browser
-try {
-  await server.listen()
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
+test('解码录屏、加载模型并按时间戳回看原帧', async ({ browser }) => {
+  const server = await serve({
+    optimizeDeps: { include: ['idb', 'yaml', 'mediabunny', 'onnxruntime-web/webgpu'] },
+    logLevel: 'warn',
+  })
   const page = await browser.newPage()
-  page.on('pageerror', error => console.error(error.message))
-  await page.goto(server.resolvedUrls.local[0])
+  page.on('pageerror', (error) => console.error(error.message))
+  await page.goto(server.resolvedUrls!.local[0])
   await page.evaluate(() => {
     const file = document.createElement('input')
     file.type = 'file'
     file.id = 'foundation-video'
     document.body.append(file)
   })
-  await page.locator('#foundation-video').setInputFiles(videoPath)
+  await page.locator('#foundation-video').setInputFiles(recordingPath)
   const result = await page.evaluate(async () => {
     const { openVideo, readFrames, getEvidenceFrame } = await import('/src/video.ts')
     const { loadModels } = await import('/src/models.ts')
     const { createOcrSessions, Tensor } = await import('/src/runtime.ts')
-    const file = document.getElementById('foundation-video').files[0]
+    const file = document.querySelector<HTMLInputElement>('#foundation-video')!.files![0]
     const video = await openVideo(file)
     const models = await loadModels()
     const sessions = await createOcrSessions(models, false)
     try {
       // 用第一帧的真实像素作为推理连通性检查；完整几何预处理由单帧阶段验证。
       const frames = readFrames(video)
-      const { value: first } = await frames.next()
+      const firstFrame = await frames.next()
+      if (firstFrame.done) throw new Error('测试视频没有可解码帧')
+      const first = firstFrame.value
       const canvas = new OffscreenCanvas(320, 192)
-      const context = canvas.getContext('2d', { willReadFrequently: true })
+      const context = canvas.getContext('2d', { willReadFrequently: true })!
       context.drawImage(first.frame, 0, 0, 320, 192)
       first.frame.close()
-      await frames.return()
+      await frames.return(undefined)
       const shapes = []
-      for (const [height, session] of [[192, sessions.detection], [48, sessions.recognition]]) {
+      for (const [height, session] of [
+        [192, sessions.detection],
+        [48, sessions.recognition],
+      ] as const) {
         const rgba = context.getImageData(0, 0, 320, height).data
         const area = 320 * height
         const values = new Float32Array(3 * area)
@@ -64,22 +65,28 @@ try {
         if (frame.index !== decoded++) throw new Error('帧号不连续')
         frame.frame.close()
       }
-      return { provider: sessions.provider, decoded, first: first.index, timestampUs: first.timestampUs, size,
-        dictionarySize: models.dictionary.length, shapes }
+      return {
+        provider: sessions.provider,
+        decoded,
+        first: first.index,
+        timestampUs: first.timestampUs,
+        size,
+        dictionarySize: models.dictionary.length,
+        shapes,
+      }
     } finally {
       await sessions.release()
       video.input.dispose()
     }
   })
-  assert.equal(result.first, 0)
-  assert.equal(result.dictionarySize, 18385)
-  assert.equal(result.shapes[1].at(-1), result.dictionarySize)
-  if (!process.argv[2]) {
-    assert.equal(result.decoded, 1838)
+  assert.ok(result.decoded > 0)
+  assert.ok(result.size.every((edge) => edge > 0))
+  assert.strictEqual(result.first, 0)
+  assert.strictEqual(result.dictionarySize, 18385)
+  assert.strictEqual(result.shapes[1].at(-1), result.dictionarySize)
+  if (!process.env.RECORDING_PATH) {
+    assert.strictEqual(result.decoded, 1838)
     assert.deepEqual(result.size, [1152, 648])
   }
   console.log(JSON.stringify(result, null, 2))
-} finally {
-  await browser?.close()
-  await server.close()
-}
+})

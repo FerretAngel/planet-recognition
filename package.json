@@ -2,24 +2,29 @@
   "name": "planet-recognition",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FerretAngel/planet-recognition.git"
+  },
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "type": "module",
   "scripts": {
-    "dev": "python3 scripts/prepare-models.py && vite",
-    "build": "python3 scripts/prepare-models.py && tsc --noEmit && vite build",
+    "dev": "pnpm prepare:models && vite",
+    "build": "pnpm prepare:models && pnpm typecheck && vite build",
     "preview": "vite preview",
-    "prepare:models": "python3 scripts/prepare-models.py",
-    "check:foundation": "node scripts/check-foundation.mjs",
-    "sync:catalog": "node scripts/sync-catalog.mjs",
-    "check:recognition": "node scripts/check-recognition.mjs",
-    "check:task": "node scripts/check-task.mjs",
-    "check:projects": "node scripts/check-projects.mjs",
-    "check:live": "node scripts/check-live-results.mjs",
-    "check:queue": "node scripts/check-queue.mjs",
-    "check:background": "node scripts/check-background.mjs",
-    "check:recovery": "node scripts/check-task-recovery.mjs",
-    "check:ui": "node scripts/check-ui.mjs",
-    "check:task:parts": "node scripts/check-task-parts.mjs",
-    "check:task:colors": "node scripts/check-task-colors.mjs"
+    "prepare:models": "node scripts/prepare-models.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:watch": "vitest --project unit",
+    "test:browser": "vitest run --project browser",
+    "test:recordings": "vitest run --mode acceptance --project recordings",
+    "test:evidence": "vitest run --mode acceptance --project evidence",
+    "sync:catalog": "node scripts/sync-catalog.mjs"
   },
   "dependencies": {
     "@heroui/react": "^2.8.10",
@@ -41,10 +46,13 @@
   },
   "devDependencies": {
     "@types/clipper-lib": "^6.4.0",
+    "@types/node": "^22.20.7",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "playwright-core": "^1.56.1",
+    "tar": "^7.5.24",
     "typescript": "~5.9.3",
-    "vite": "^7.2.0"
+    "vite": "^7.2.0",
+    "vitest": "^4.1.12"
   }
 }

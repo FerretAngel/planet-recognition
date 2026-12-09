@@ -1,10 +1,12 @@
 # 星布谷地图鉴助手
 
+简体中文 · [English](README.en.md)
+
 把《星布谷地》的图鉴录屏或截图添加到浏览器，自动整理收集进度。每个存档可以建成一个独立项目，分多次识别，也可以直接手动标记。支持生物、植物、菜肴、家具、服饰和杂物六类图鉴，收集进度可与 [planet_wiki](https://github.com/jesongit/planet_wiki) 的手账交换。
 
 ## 快速开始
 
-开发环境使用 Node.js 22.12 或更高版本、pnpm 10 和 Python 3.10 或更高版本。在仓库根目录运行以下命令。
+开发环境使用 Node.js 22.12 或更高版本和 pnpm 10。在仓库根目录运行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -12,6 +14,8 @@ pnpm dev
 ```
 
 使用 Chromium 或 Safari 打开终端显示的本地地址。首次启动会下载两份 PaddleOCR ONNX 模型，校验 SHA-256 后保存在 `public/models/`。已有模型通过校验后会复用。浏览器从站点加载模型并在本机推理，视频、截图和识别证据保存在当前浏览器的 IndexedDB 中。
+
+离线构建时，可将[模型清单](src/model-assets.json)中的两份原始 tar 包放在同一目录，先运行 `pnpm prepare:models --archive-dir /path/to/archives`，再正常开发或构建。
 
 ## 从录屏整理图鉴
 
@@ -54,12 +58,46 @@ pnpm run preview
 
 本地开发可使用 `localhost`。初始化会检查安全上下文、WebCodecs、Worker、OffscreenCanvas、IndexedDB 和模型推理能力，缺少必要能力时会提示更换浏览器。具体视频能否打开取决于设备支持的编解码器。
 
-## 开发检查
+## 开发与测试
+
+测试使用 TypeScript 编写，由 Vitest 运行。单元测试直接调用名称匹配和模型准备逻辑。浏览器测试通过 Playwright 驱动 Chromium，验证 IndexedDB 配额回滚、手账交换、实时结果和 Worker 故障恢复。三帧合成视频已随测试提交。
 
 ```sh
-pnpm exec tsc --noEmit
-pnpm prepare:models
-pnpm check:foundation /path/to/local-recording.mp4
+pnpm typecheck                                 # 严格检查应用、配置和测试的类型
+pnpm test:unit                                 # 单元测试
+pnpm test:watch                                # 修改文件时重跑单元测试
+pnpm exec playwright-core install chromium     # 首次运行浏览器测试
+pnpm test                                      # 全部公开测试
+pnpm test:browser                              # 仅浏览器集成测试
 ```
 
-基础检查会在 Chromium 中逐帧解码指定视频，并校验模型推理和证据定位。可用 `CHROMIUM_PATH` 指定本机 Chromium 可执行文件。本地测试使用自备素材。`input/` 仅用于本机存放样例，请将私人录屏、截图和手账文件留在本地。更新上游图鉴快照可运行 `pnpm sync:catalog`。
+Linux 若缺少浏览器系统库，可以使用 `pnpm exec playwright-core install --with-deps chromium`。已有 Chromium 时，可设置 `CHROMIUM_PATH` 指向它的可执行文件。对 `main` 的拉取请求和推送都会运行这两组测试，并执行包含 TypeScript 检查的生产构建，再用三帧合成视频验证两份 OCR 模型的实际推理。
+
+### 本地录屏验收
+
+使用自己的录屏可检查逐帧解码、模型推理和证据定位。在仓库根目录运行以下命令。
+
+```sh
+pnpm prepare:models
+RECORDING_PATH=/path/to/clip.mp4 pnpm test:recordings foundation
+```
+
+固定帧识别、分类计数及界面校对使用特定基准录屏的人工期望值。持有原始素材的维护者可将视频放在 `input/PixPin_2026-12-08_16-49-03.mp4`，将同名的 `.expected.json` 放在旁边；也可用 `RECORDING_PATH` 和 `EXPECTED_PATH` 指定路径。运行 `pnpm build` 后执行 `pnpm test:recordings`。可追加文件名筛选，如 `pnpm test:recordings recognition`。界面、后台及真实恢复测试使用 FFmpeg，可设置 `FFMPEG_PATH`。请将私人录屏、截图和手账留在本地。
+
+对整段录屏分段验收时，使用独立工作目录保存中间结果。下例使用 POSIX shell，分段编号从 0 开始。
+
+```sh
+export EVIDENCE_DIR=/path/to/work/parts
+pnpm test:evidence task-parts                         # 准备分段并校验像素和时间戳
+PARTS=0,1 pnpm test:evidence task-parts               # 按清单分批运行全部分段
+PARTS=progress pnpm test:evidence task-parts          # 查看已完成的帧
+PARTS=summary pnpm test:evidence task-parts           # 完成所有分段后核对计数
+FRAMES_OUTPUT=/path/to/reference.json pnpm test:recordings recognition
+REFERENCE_FRAMES=/path/to/reference.json REPLAY_DIR=/path/to/new-output pnpm test:evidence task-colors
+```
+
+更新上游图鉴快照可运行 `pnpm sync:catalog`。
+
+## 许可证
+
+项目代码使用 [MIT 许可证](LICENSE)。

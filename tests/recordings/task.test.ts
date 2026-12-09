@@ -1,43 +1,47 @@
 /** 通过正式 Worker 池完成整段录屏，对照独立的首帧人工期望并检查暂停/继续。 */
-import assert from 'node:assert/strict'
+import { assert } from 'vitest'
 import { open, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createServer } from 'vite'
+import { test, serve } from '../browser-fixtures.ts'
+import { expectedPath, recordingPath } from '../recording.ts'
 
-const fixture = JSON.parse(await readFile('input/PixPin_2026-12-08_16-49-03.expected.json', 'utf8'))
-const video = resolve('input', fixture.video)
-assert.equal(
-  createHash('sha256')
-    .update(await readFile(video))
-    .digest('hex'),
-  fixture.sha256,
-)
-const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false }, logLevel: 'warn' })
-let browser
-try {
-  await server.listen()
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--disable-gpu'] })
+import type { Catalog } from '../../src/catalog'
+import type { FrameEvidence } from '../../src/recognition/types'
+import type { TaskSettings } from '../../src/tasks/settings'
+import type { RecordingExpectation } from '../recording.ts'
+
+declare const window: Window & {
+  measuredTask: { frames: FrameEvidence[]; catalog: Catalog; settings: TaskSettings }
+}
+
+test('整段录屏可暂停并恢复，收集数量与人工标注一致', { timeout: 3_600_000 }, async ({ browser }) => {
+  const fixture: RecordingExpectation = JSON.parse(await readFile(expectedPath, 'utf8'))
+  assert.strictEqual(
+    createHash('sha256')
+      .update(await readFile(recordingPath))
+      .digest('hex'),
+    fixture.sha256,
+  )
+  const server = await serve()
   const page = await browser.newPage()
   page.on('pageerror', (error) => console.error(error))
   page.on('console', (message) => {
     if (message.text().startsWith('识别进度')) console.log(message.text())
   })
-  await page.goto(server.resolvedUrls.local[0])
+  await page.goto(server.resolvedUrls!.local[0])
   await page.evaluate(() => {
     const input = document.createElement('input')
     input.type = 'file'
     input.id = 'full-run-video'
     document.body.append(input)
   })
-  await page.locator('#full-run-video').setInputFiles(video)
+  await page.locator('#full-run-video').setInputFiles(recordingPath)
   const result = await page.evaluate(
     async (workers) => {
       const { loadCatalog } = await import('/src/catalog.ts')
       const { RecognitionTask } = await import('/src/tasks/scheduler.ts')
       const { loadSettings } = await import('/src/tasks/settings.ts')
-      const file = document.querySelector('#full-run-video').files[0]
+      const file = document.querySelector<HTMLInputElement>('#full-run-video')!.files![0]
       const catalog = await loadCatalog()
       const settings = {
         ...loadSettings(),
@@ -72,8 +76,8 @@ try {
     Number(process.env.TEST_WORKERS || 3),
   )
   // 先保存原始证据，再进行独立汇总，便于复核任何差异。
-  if (process.argv[2]) {
-    const output = await open(process.argv[2], 'w')
+  if (process.env.FRAMES_OUTPUT) {
+    const output = await open(process.env.FRAMES_OUTPUT, 'w')
     try {
       await output.write('[')
       for (let start = 0; start < result.progress.completed; start += 64) {
@@ -97,11 +101,8 @@ try {
     )
   })
   console.log(JSON.stringify({ ...result, counts }, null, 2))
-  assert.equal(result.progress.completed, 1838)
-  for (const category of fixture.categories.filter(c => c.compareLitCount)) {
-    assert.equal(counts[category.name], category.lit, category.name)
+  assert.strictEqual(result.progress.completed, 1838)
+  for (const category of fixture.categories.filter((c) => c.compareLitCount)) {
+    assert.strictEqual(counts[category.name], category.lit, category.name)
   }
-} finally {
-  await browser?.close()
-  await server.close()
-}
+})
