@@ -10,7 +10,7 @@ import { ProjectsPage } from './ProjectsPage'
  * @returns {JSX.Element} 项目列表或按 ID 隔离的项目页。
  */
 export function Workspace({ catalog }: { catalog: Catalog }) {
-  const [path, setPath] = useState(location.pathname)
+  const [path, setPath] = useState(location.hash.slice(1))
   const [notice, setNotice] = useState('')
   const position = useRef<number>(history.state?.planetIndex ?? 0)
   const blocker = useRef('')
@@ -18,8 +18,8 @@ export function Workspace({ catalog }: { catalog: Catalog }) {
   const setBlock = useCallback((reason: string) => { blocker.current = reason }, [])
   const navigate = useCallback((next: string) => {
     if (blocker.current) { setNotice(blocker.current); return }
-    if (next === location.pathname) return
-    history.pushState({ planetIndex: ++position.current }, '', next)
+    if (next === location.hash.slice(1)) return
+    history.pushState({ planetIndex: ++position.current }, '', '#' + next)
     setPath(next)
     window.scrollTo(0, 0)
   }, [])
@@ -31,7 +31,9 @@ export function Workspace({ catalog }: { catalog: Catalog }) {
      */
     function onPop(event: PopStateEvent) {
       if (restoring.current) { restoring.current = false; return }
-      const next = Number(event.state?.planetIndex ?? 0)
+      // 手动更改 hash 也会产生历史记录，为它补上位置以便拦截和恢复导航。
+      const next = event.state?.planetIndex ?? position.current + 1
+      if (event.state?.planetIndex == null) history.replaceState({ planetIndex: next }, '', location.href)
       if (blocker.current && next !== position.current) {
         restoring.current = true
         history.go(position.current - next)
@@ -39,7 +41,7 @@ export function Workspace({ catalog }: { catalog: Catalog }) {
         return
       }
       position.current = next
-      setPath(location.pathname)
+      setPath(location.hash.slice(1))
     }
     /** 离开站点时交由浏览器决定是否展示系统确认。
      * @param {BeforeUnloadEvent} event 关闭或刷新事件。

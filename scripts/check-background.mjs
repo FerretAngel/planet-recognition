@@ -117,7 +117,7 @@ try {
     // 以另一项目的详情作为重新进入的首个路由，恢复队列必须能独立发现原项目的任务。
     await page.getByRole('button',{name:'我的项目'}).click()
     await page.getByRole('button',{name:'新建项目'}).click()
-    await page.waitForURL(url => url.pathname.startsWith('/projects/') && url.href !== firstProject)
+    await page.waitForURL(url => url.hash.startsWith('#/projects/') && url.href !== firstProject)
     const secondProject = page.url()
     const before = await waitForCheckpoint(page,result => result.indices.length >= 2)
     assert(before.indices.length < frameCount)

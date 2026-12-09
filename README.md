@@ -41,14 +41,16 @@ pnpm dev
 
 ## 构建和部署
 
-以下命令在仓库内生成可部署的静态文件，并启动本地预览。
+在 GitHub 仓库的 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。将包含 [Pages 工作流](.github/workflows/pages.yml) 的代码推送到 `main` 后，GitHub 会安装依赖、准备并校验 OCR 模型、构建并发布整个 `dist/`。部署成功后，在工作流的 `deploy` 任务中可以打开站点。需要重新部署时，在 **Actions → Deploy to GitHub Pages → Run workflow** 选择 `main`。
+
+构建时会从 Pages 读取站点路径。项目页使用 hash 路由，例如 `/planet-recognition/#/projects/<项目 ID>`。刷新或直接打开这个地址都会加载站点首页，再从当前浏览器的本地存储读取项目。
+
+在本地生成静态文件并预览：
 
 ```sh
-pnpm run build --outDir dist
-pnpm run preview --outDir dist
+pnpm run build
+pnpm run preview
 ```
-
-当前 Vite 配置的默认输出位置是文件系统绝对路径 `/docs`，上面的命令显式输出到仓库的 `dist/`。将整个输出目录部署到 HTTPS 站点，为项目深层路由配置 `index.html` 回退，保留模型、图标、WASM、Worker 和 `version.json` 的资源路径。
 
 本地开发可使用 `localhost`。初始化会检查安全上下文、WebCodecs、Worker、OffscreenCanvas、IndexedDB 和模型推理能力，缺少必要能力时会提示更换浏览器。具体视频能否打开取决于设备支持的编解码器。
 

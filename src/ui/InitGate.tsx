@@ -25,10 +25,10 @@ export function InitGate({ children }: GateProps) {
   useEffect(() => {
     const controller = new AbortController()
     let active = true
-    const path = location.pathname
+    const path = location.hash.slice(1)
     const destination = /^\/projects(?:\/[^/]+)?\/?$/.test(path) ? path : (path === '/init' && history.state?.planetTarget) || '/'
     const position = history.state?.planetIndex ?? 0
-    history.replaceState({ planetTarget: destination, planetIndex: position }, '', '/init')
+    history.replaceState({ planetTarget: destination, planetIndex: position }, '', '#/init')
     setError(undefined)
     setReload(false)
     setMessage('检查应用版本')
@@ -41,7 +41,7 @@ export function InitGate({ children }: GateProps) {
       if (!active) return
       const target = destination === '/' ? '/projects/' + await homeProjectId(loaded.sha) : destination
       if (active) {
-        history.replaceState({ planetIndex: position }, '', target)
+        history.replaceState({ planetIndex: position }, '', '#' + target)
         setCatalog(loaded)
       }
     }
