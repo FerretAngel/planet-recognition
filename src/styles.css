@@ -4,8 +4,19 @@
 @source "../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
 
 :root { font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
-body { @apply m-0 min-h-dvh bg-default-50 text-foreground; }
+body { @apply m-0 flex min-h-dvh flex-col bg-default-50 text-foreground; }
 html { scrollbar-gutter: stable; }
+#root { flex: 1; }
+#root:has(.init-gate, .boot) { display: grid; align-items: center; }
+#root .boot { min-height: auto; }
+.project-source {
+  @apply flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1 px-5 pt-4 text-center text-sm text-default-600;
+  padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+}
+.project-source a { @apply underline underline-offset-4 hover:text-foreground; overflow-wrap: anywhere; }
+@media (min-width: 48rem) {
+  .project-source { padding: 1rem 5rem max(1.25rem, env(safe-area-inset-bottom)); }
+}
 .theme-switch {
   --expanded-width: 12rem;
   position: fixed;

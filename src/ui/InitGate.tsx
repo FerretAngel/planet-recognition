@@ -50,7 +50,7 @@ export function InitGate({ children }: GateProps) {
   }, [retry])
   if (catalog) return children(catalog)
   const incompatible = error instanceof BrowserCompatibilityError
-  return <main className="mx-auto flex min-h-dvh max-w-lg items-center px-5 py-16">
+  return <main className="init-gate mx-auto flex w-full max-w-lg items-center px-5 py-16">
     <Card className="w-full border border-divider" shadow="sm"><CardBody className="gap-4 p-6 sm:p-8">
       <div className="flex items-center gap-3 text-default-600"><MonitorCheck size={20} aria-hidden />
         <span className="text-sm">星布谷地图鉴助手</span></div>
