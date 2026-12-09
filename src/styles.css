@@ -3,9 +3,26 @@
 @plugin "./hero-theme.ts";
 @source "../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
 
-:root { color-scheme: light; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+:root { font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
 body { @apply m-0 min-h-dvh bg-default-50 text-foreground; }
-.result-viewport { scrollbar-gutter: stable; overscroll-behavior: contain; }
-.workspace { width: min(100%, 64rem); margin-inline: auto; padding: clamp(16px, 3vw, 32px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+html { scrollbar-gutter: stable; }
+.theme-switch {
+  --expanded-width: 12rem;
+  position: fixed;
+  right: max(.9rem, env(safe-area-inset-right));
+  bottom: max(.9rem, env(safe-area-inset-bottom));
+  z-index: 30;
+  width: 2.75rem;
+  height: 2.75rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  transition: width 180ms ease-out;
+}
+.theme-switch[data-expanded="true"] { width: var(--expanded-width); }
+.theme-switch:focus-within { outline: 2px solid hsl(var(--heroui-focus)); outline-offset: 2px; }
+.theme-options { position: absolute; inset: 0 0 0 auto; width: calc(var(--expanded-width) - 2px); }
+@media (prefers-reduced-motion: reduce) { .theme-switch { transition: none; } }
+
+.workspace { width: min(100%, 64rem); margin-inline: auto; padding: clamp(16px, 3vw, 32px); padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .page-heading { display: flex; align-items: center; gap: .75rem; }
 .page-heading h1 { font-weight: 700; font-size: clamp(1.4rem, 3vw, 1.9rem); }

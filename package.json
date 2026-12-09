@@ -13,6 +13,8 @@
     "check:recognition": "node scripts/check-recognition.mjs",
     "check:task": "node scripts/check-task.mjs",
     "check:history": "node scripts/check-history.mjs",
+    "check:live": "node scripts/check-live-results.mjs",
+    "check:recovery": "node scripts/check-task-recovery.mjs",
     "check:ui": "node scripts/check-ui.mjs",
     "check:task:parts": "node scripts/check-task-parts.mjs",
     "check:task:colors": "node scripts/check-task-colors.mjs"

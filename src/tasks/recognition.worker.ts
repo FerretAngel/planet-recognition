@@ -6,7 +6,25 @@ import { createFrameRecognizer } from '../recognition'
 import type { DecodedFrame } from '../video'
 
 /** 主线程初始化或分发一帧的请求。 */
-type Request = { taskId: string; type: 'init'; catalog: Catalog } | { taskId: string; type: 'frame'; frame: DecodedFrame }
+type Request = {
+  /** 调度器用于关联结果与任务的标识。 */
+  taskId: string
+} & (
+  | {
+      /** 为新建线程加载会话。 */
+      type: 'init'
+      /** 固定在任务开始时的图鉴快照。 */
+      catalog: Catalog
+      /** 正常运行时优先 WebGPU，替换超时线程时直接使用 WASM。 */
+      preferGpu: boolean
+    }
+  | {
+      /** 使用创建好的会话识别一帧。 */
+      type: 'frame'
+      /** 线程拥有并负责释放的转移句柄。 */
+      frame: DecodedFrame
+    }
+)
 let catalog: Catalog | undefined
 let sessions: OcrSessions | undefined
 let recognize: Awaited<ReturnType<typeof createFrameRecognizer>> | undefined
@@ -20,7 +38,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
   try {
     if (request.type === 'init') {
       catalog = request.catalog
-      sessions = await createOcrSessions(await loadModels())
+      sessions = await createOcrSessions(await loadModels(), request.preferGpu)
       recognize = await createFrameRecognizer(sessions, catalog)
       self.postMessage({ taskId: request.taskId, type: 'ready' })
       return
@@ -39,7 +57,11 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     }
     self.postMessage({ taskId: request.taskId, type: 'result', frame })
   } catch (error) {
-    self.postMessage({ taskId: request.taskId, type: 'error', error: error instanceof Error ? error.message : String(error) })
+    self.postMessage({
+      taskId: request.taskId,
+      type: 'error',
+      error: error instanceof Error ? error.message : String(error),
+    })
   } finally {
     if (request.type === 'frame') request.frame.frame.close()
   }

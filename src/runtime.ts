@@ -54,5 +54,8 @@ export async function createOcrSessions(models: ModelResources, preferGpu = true
       failures.push(`${provider}: ${String(error)}`)
     }
   }
-  throw new Error(`设备无法运行 OCR 模型，请升级或更换 Chromium 或 Safari 浏览器。\n${failures.join('\n')}`)
+  if (failures.some(message => /failed to fetch|fetching.*failed|networkerror|loading.*wasm.*failed|HTTP status/i.test(message))) {
+    throw new TypeError('推理运行文件加载失败，请检查网络后重试。')
+  }
+  throw new Error(`设备无法运行 OCR 模型。\n${failures.join('\n')}`)
 }

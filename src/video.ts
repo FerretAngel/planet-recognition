@@ -28,11 +28,18 @@ export interface DecodedFrame {
 /**
  * 打开浏览器本地文件并检查容器、轨道和解码支持。
  * @param {Blob} file 用户选择的原视频。
+ * @param {AbortSignal} signal 可选的任务中止信号，终止尚未完成的文件读取。
  * @returns {Promise<OpenedVideo>} 轨道信息和解码上下文。
  */
-export async function openVideo(file: Blob): Promise<OpenedVideo> {
+export async function openVideo(file: Blob, signal?: AbortSignal): Promise<OpenedVideo> {
   const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) })
+  /** 中止正在进行的媒体读取。
+   * @returns {void} 释放解封装资源。
+   */
+  const dispose = () => input.dispose()
+  signal?.addEventListener('abort', dispose, { once: true })
   try {
+    if (signal?.aborted) throw new Error('录屏读取已中止')
     const track = await input.getPrimaryVideoTrack()
     if (!track || !await track.canDecode()) throw new Error('未找到该浏览器可解码的视频轨道')
     const [width, height, duration] = await Promise.all([
@@ -42,6 +49,8 @@ export async function openVideo(file: Blob): Promise<OpenedVideo> {
   } catch (error) {
     input.dispose()
     throw new Error(`无法逐帧读取该录屏，请选择受支持的视频格式。\n${String(error)}`)
+  } finally {
+    signal?.removeEventListener('abort', dispose)
   }
 }
 

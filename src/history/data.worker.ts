@@ -40,6 +40,7 @@ async function videoHash(video: Blob): Promise<string> {
   const step = 2 * 1024 * 1024
   for (let start = 0; start < video.size; start += step) {
     hash.update(new Uint8Array(await video.slice(start, start + step).arrayBuffer()))
+    if ((start + step) % (32 * 1024 ** 2) === 0) self.postMessage({ progress: true })
   }
   return Array.from(hash.digest(), n => n.toString(16).padStart(2, '0')).join('')
 }

@@ -1,5 +1,5 @@
 /** 按摘要加载本地识别历史、空间概况及任务删除入口。 */
-import { Alert, Button, Card, CardBody, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner } from '@heroui/react'
+import { Alert, Button, Card, CardBody, Chip, Divider, Progress, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner } from '@heroui/react'
 import { ArrowLeft, ChevronRight, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { deleteTask, listTasks, storageUsage, type TaskSummary } from '../history'
@@ -53,22 +53,39 @@ export function HistoryPage({ navigate }: { navigate(path: string): void }) {
     {error && <Alert role="alert" color="danger" description={error}
       endContent={<Button size="sm" color="danger" variant="flat" onPress={() => setReload(v => v + 1)}>重试</Button>} />}
     {items && space ? <>
-      <Card><CardBody className="gap-2 p-5">
-        <h2 className="text-lg font-semibold">本地存储</h2>
-        <p>{items.length} 个任务 · {formatBytes(items.reduce((sum, item) => sum + item.bytes.total, 0))}</p>
-        <p className="text-sm text-default-600">共享模型 {formatBytes(space.models)} · 图鉴数据 {formatBytes(space.catalogs)}</p>
-        {space.quota != null && space.usage != null && <p className="text-sm text-default-600">浏览器估算占用 {formatBytes(space.usage)} / {formatBytes(space.quota)}</p>}
-      </CardBody></Card>
-      {items.length === 0 ? <p className="py-8 text-center text-default-600">暂无识别任务</p> : items.map(item => <Card key={item.id}>
-        <CardBody className="flex-row items-center gap-2 p-3">
-          <Button variant="light" className="h-auto min-w-0 flex-1 justify-between gap-2 whitespace-normal p-2 text-left" onPress={() => navigate('/recognition/' + encodeURIComponent(item.id))}>
-            <span className="min-w-0 flex-1"><strong className="block truncate">{item.videoMeta.name}</strong>
-              <span className="block text-small">{({ finished: '已完成', stopped: '已停止 · 部分结果', error: '异常 · 部分结果' })[item.status]} · 已点亮 {item.litCount}</span>
-              <span className="block text-tiny text-default-600">{new Date(item.createdAt).toLocaleString()} · {Math.round(item.elapsedMs / 1000)} 秒 · {formatBytes(item.bytes.total)}</span>
-            </span><ChevronRight size={18} aria-hidden className="shrink-0" />
+      <section aria-label="任务记录" className="grid min-w-0 gap-3">
+        <h2 className="flex items-baseline gap-2 text-lg font-semibold">任务记录 <span className="text-sm font-normal text-default-600">{items.length} 个任务</span></h2>
+        {items.length === 0 ? <Card shadow="sm"><CardBody className="items-start gap-3 p-5">
+          <p>暂无识别任务</p><Button variant="flat" color="primary" onPress={() => navigate('/recognition')}>选择视频</Button>
+        </CardBody></Card> : items.map(item => <Card key={item.id} shadow="sm"><CardBody className="flex-row items-center gap-1 p-2 sm:p-3">
+          <Button variant="light" className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal p-2 text-left" onPress={() => navigate('/recognition/' + encodeURIComponent(item.id))}>
+            <span className="grid min-w-0 flex-1 gap-1.5">
+              <strong className="truncate text-base">{item.videoMeta.name}</strong>
+              <span className="flex flex-wrap items-center gap-2">
+                <Chip as="span" size="sm" variant="flat" color={item.status === 'finished' ? 'success' : 'warning'}>
+                  {({ finished: '已完成', stopped: '已停止 · 部分结果', error: '异常 · 部分结果' })[item.status]}</Chip>
+                <span className="text-sm font-medium tabular-nums">已点亮 {item.litCount} 项</span>
+              </span>
+              <span className="text-xs leading-relaxed text-default-600">
+                {new Date(item.createdAt).toLocaleString()} · {item.frameCount} 帧 · 耗时 {Math.round(item.elapsedMs / 1000)} 秒 · {formatBytes(item.bytes.total)}
+              </span>
+            </span><ChevronRight size={18} aria-hidden className="shrink-0 text-default-500" />
           </Button>
           <Button color="danger" variant="light" isIconOnly aria-label={'删除 ' + item.videoMeta.name} onPress={() => setSelected(item)}><Trash2 size={17} /></Button>
         </CardBody></Card>)}
+      </section>
+      <Card shadow="sm"><CardBody className="gap-4 p-5">
+        <h2 className="text-lg font-semibold">本地存储</h2>
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          {([['历史任务', items.reduce((sum, item) => sum + item.bytes.total, 0)], ['共享模型', space.models], ['图鉴数据', space.catalogs]] as const)
+            .map(([name, bytes]) => <div key={name}><dt className="text-sm text-default-600">{name}</dt><dd className="mt-1 font-semibold tabular-nums">{formatBytes(bytes)}</dd></div>)}
+        </dl>
+        {space.quota != null && space.quota > 0 && space.usage != null && <>
+          <Divider /><Progress aria-label="浏览器估算占用" size="sm" value={Math.min(100, space.usage / space.quota * 100)}
+            label="浏览器估算占用" showValueLabel valueLabel={formatBytes(space.usage) + ' / ' + formatBytes(space.quota)}
+            classNames={{ label: 'text-small text-default-600', value: 'text-small tabular-nums' }} />
+        </>}
+      </CardBody></Card>
     </> : !error && <Spinner label="读取历史记录" />}
     <Modal isOpen={!!selected} onClose={() => { if (!busy) setSelected(undefined) }} placement="auto" isDismissable={!busy} isKeyboardDismissDisabled={busy}><ModalContent>
       <ModalHeader>删除这次识别？</ModalHeader><ModalBody><p>将删除「{selected?.videoMeta.name}」的本地视频、识别证据和人工修改。</p></ModalBody>

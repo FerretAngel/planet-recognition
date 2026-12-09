@@ -1,4 +1,5 @@
 /** 历史、备份与原片绑定的页面入口；各项工作由独立 Data Worker 执行。 */
+import { foregroundTimeout } from '../tasks/watchdog'
 import type { Catalog } from '../catalog'
 import type { Edits } from '../tasks/results'
 import type { Thresholds } from '../tasks/settings'
@@ -12,14 +13,37 @@ export type { HistoryTask, LoadedTask, StorageUsage, TaskBytes, TaskSummary, Vid
 function request<T>(request: DataRequest): Promise<T> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./data.worker.ts', import.meta.url), { type: 'module' })
-    worker.onmessage = ({ data }) => {
+    // 大型原片校验或备份可能耗时较长，有实际进展时重新计算前台期限。
+    let cancel: (() => void) | undefined
+    /** 终止线程前先移除定时器和所有事件回调。
+     * @returns {void} 重复或迟到的响应不再生效。
+     */
+    function close() {
+      cancel?.()
+      worker.onmessage = worker.onerror = worker.onmessageerror = null
       worker.terminate()
-      if (data.error) reject(new Error(data.error))
-      else resolve(data.result)
     }
-    worker.onerror = event => { worker.terminate(); reject(new Error(event.message || '数据线程运行失败')) }
-    worker.onmessageerror = () => { worker.terminate(); reject(new Error('数据线程返回内容损坏')) }
-    try { worker.postMessage(request) } catch (error) { worker.terminate(); reject(error) }
+    /** 为下一次实际进展或操作完成设置等待时间。
+     * @returns {void} 无回包时结束等待，交由用户确认并重试。
+     */
+    function arm() {
+      cancel?.()
+      cancel = foregroundTimeout(300_000, () => {
+        close()
+        reject(new Error('本地数据线程长时间没有响应。可重新打开历史核对保存状态，或导出当前草稿。'))
+      })
+    }
+    worker.onmessage = ({ data }) => {
+      if (data?.progress) { arm(); return }
+      close()
+      if (data?.error) reject(new Error(data.error))
+      else if (data && 'result' in data) resolve(data.result)
+      else reject(new Error('数据线程返回的内容无效'))
+    }
+    worker.onerror = event => { close(); reject(new Error(event.message || '数据线程运行失败')) }
+    worker.onmessageerror = () => { close(); reject(new Error('数据线程返回内容损坏')) }
+    arm()
+    try { worker.postMessage(request) } catch (error) { close(); reject(error) }
   })
 }
 

@@ -6,13 +6,15 @@ import { createOcrSessions } from './runtime'
  * @returns {Promise<void>} 向页面发送进度及最终状态。
  */
 self.onmessage = async function initialize(): Promise<void> {
+  let stage = 'resources'
   try {
     const models = await loadModels(({ message, completed, total }) => self.postMessage({ message: message + '（' + completed + '/' + total + '）' }))
     self.postMessage({ message: '正在验证文字检测与识别模型' })
+    stage = 'runtime'
     const sessions = await createOcrSessions(models)
     await sessions.release()
     self.postMessage({ ready: true })
   } catch (error) {
-    self.postMessage({ error: error instanceof Error ? error.message : String(error) })
+    self.postMessage({ stage: error instanceof TypeError ? 'resources' : stage, error: error instanceof Error ? error.message : String(error) })
   }
 }

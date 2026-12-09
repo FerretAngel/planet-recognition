@@ -32,7 +32,9 @@ export interface ResultCard {
   lit: boolean
   /** 是否被人工校对。 */
   edited: boolean
-  /** 全部原始证据，默认优先记录排在最前。 */
+  /** 排名最高的证据，结果列表可直接读取。 */
+  bestObservation?: Observation
+  /** 当前快照的全部原始证据，按需排序。 */
   observations: Observation[]
 }
 
@@ -43,8 +45,8 @@ export interface ResultCard {
  */
 function compareEvidence(a: Observation, b: Observation): number {
   return (
-    Number(b.line.match === 'exact') - Number(a.line.match === 'exact') ||
     b.line.confidence - a.line.confidence ||
+    Number(b.line.match === 'exact') - Number(a.line.match === 'exact') ||
     a.index - b.index ||
     (a.line.polygon[0]?.[1] ?? 0) - (b.line.polygon[0]?.[1] ?? 0) ||
     (a.line.polygon[0]?.[0] ?? 0) - (b.line.polygon[0]?.[0] ?? 0)
@@ -53,127 +55,166 @@ function compareEvidence(a: Observation, b: Observation): number {
 
 const statusRank = { exact: 3, approximate: 2, uncertain: 1, failed: 0 }
 
-/** 聚合证据和修改，原始帧及其候选始终保留。
- * @param {FrameEvidence[]} frames 同一任务的全部已完成帧，可乱序。
- * @param {Catalog} catalog 任务对应版本的词库。
- * @param {Thresholds} thresholds 当前结果阈值。
- * @param {Edits} edits 页面草稿或已保存的人工修改。
- * @returns {ResultCard[]} 按最终图鉴去重的可编辑卡片。
+/** 一个 OCR 来源的单调追加证据。阈值或词库变化时从原始帧重建。 */
+interface SourceResult {
+  /** 自动识别出的唯一条目。 */
+  itemId: number | null
+  /** 在当前阈值下的最佳分类。 */
+  status: ResultCard['status']
+  /** 是否存在可靠彩色证据。 */
+  lit: boolean
+  /** 排名最高的单条证据。 */
+  best?: Observation
+  /** 顺序仅追加，无需复制已有证据。 */
+  records: Observation[]
+}
+
+/** 已确认的修改按最近确认次序保存，保持旧版对象格式及 JSON 往返次序。
+ * @param {Edits} edits 已有修改。
+ * @param {string[]} keys 卡片涉及的全部来源。
+ * @param {number|null} itemId 确认后的目标 ID。
+ * @param {boolean} lit 点亮状态。
+ * @returns {Edits} 新确认的来源排在末尾的独立草稿。
  */
-export function deriveResults(
-  frames: FrameEvidence[],
-  catalog: Catalog,
-  thresholds: Thresholds,
-  edits: Edits = {},
-): ResultCard[] {
-  if (!validThresholds(thresholds)) throw new Error('结果阈值无效')
-  const byId = new Map(catalog.items.map((item) => [item.id, item]))
-  const categories = new Map<string, Category | 'excluded'>(
-    catalog.categories.map((row) => [row.name, row.key]),
-  )
-  categories.set('家具', 'excluded')
-  categories.set('服饰', 'excluded')
-  const sources = new Map<string, ResultCard>()
-  for (const frame of frames) {
-    // 只接受完整标题或完整标题加进度的 OCR 行。首页并列分类不作为单类标题。
+export function applyEdit(edits: Edits, keys: string[], itemId: number | null, lit: boolean): Edits {
+  const next = { ...edits }
+  for (const key of keys) {
+    delete next[key]
+    next[key] = { itemId, lit: itemId !== null && lit }
+  }
+  return next
+}
+
+/** 根据固定阈值逐帧维护证据来源，用同一规则生成实时与历史结果。 */
+export class ResultAccumulator {
+  private readonly byId: Map<number, Catalog['items'][number]>
+  private readonly categories: Map<string, Category | 'excluded'>
+  private readonly sources = new Map<string, SourceResult>()
+
+  /** 建立任务使用的分类与条目索引。
+   * @param {Catalog} catalog 固定词库快照。
+   * @param {Thresholds} thresholds 本轮派生的阈值。
+   */
+  constructor(catalog: Catalog, private readonly thresholds: Thresholds) {
+    if (!validThresholds(thresholds)) throw new Error('结果阈值无效')
+    this.byId = new Map(catalog.items.map(item => [item.id, item]))
+    this.categories = new Map<string, Category | 'excluded'>(catalog.categories.map(row => [row.name, row.key]))
+    this.categories.set('家具', 'excluded')
+    this.categories.set('服饰', 'excluded')
+  }
+
+  /** 处理一帧并追加到对应来源，保留原始候选和文字框。
+   * @param {FrameEvidence} frame 新返回的完整原始证据。
+   * @returns {void} 只访问该帧的文字行。
+   */
+  add(frame: FrameEvidence): void {
     const recognized = new Set<Category | 'excluded'>()
     for (const line of frame.lines) {
+      if (line.normalized === '万象收藏') return
       const progress = /^(.*?)(\d+)[/⁄∕](\d+)$/u.exec(line.normalized)
-      const header =
-        progress && +progress[3] > 0 && +progress[2] <= +progress[3] ? progress[1] : line.normalized
-      const category = categories.get(header)
+      const header = progress && +progress[3] > 0 && +progress[2] <= +progress[3] ? progress[1] : line.normalized
+      const category = this.categories.get(header)
       if (category) recognized.add(category)
     }
-    if (recognized.size > 1 || frame.lines.some((line) => line.normalized === '万象收藏')) continue
-    const page = recognized.size === 1 ? recognized.values().next().value : undefined
-    if (page === 'excluded') continue
+    const page = recognized.values().next().value
+    if (recognized.size > 1 || page === 'excluded') return
     for (const line of frame.lines) {
       if (line.match === 'ignored') continue
-      const candidates = line.candidateIds.filter(
-        (id) => byId.has(id) && (!page || byId.get(id)?.category === page),
-      )
+      const candidates = line.candidateIds.filter(id => this.byId.has(id) && (!page || this.byId.get(id)?.category === page))
       const itemId = candidates.length === 1 ? candidates[0] : null
-      const item = itemId === null ? undefined : byId.get(itemId)
-      const key = item ? 'id:' + item.id : 'text:' + line.normalized
-      const hasMatch = candidates.length > 0 && (line.match === 'exact' || line.match === 'approximate')
+      const key = itemId === null ? 'text:' + line.normalized : 'id:' + itemId
       let status: ResultCard['status'] = 'failed'
-      if (hasMatch && line.confidence > thresholds.low) {
-        status = 'uncertain'
-        if (item && line.confidence > thresholds.high && line.icon && line.icon.status !== 'uncertain') {
-          status = line.match === 'exact' ? 'exact' : 'approximate'
-        }
+      if (candidates.length && (line.match === 'exact' || line.match === 'approximate') && line.confidence > this.thresholds.low) {
+        status = itemId !== null && line.confidence > this.thresholds.high && line.icon && line.icon.status !== 'uncertain'
+          ? line.match : 'uncertain'
       }
-      const lit = (status === 'exact' || status === 'approximate') && line.icon?.status === 'colored'
-      let card = sources.get(key)
-      if (!card) {
-        card = {
-          key,
-          itemId,
-          sourceKeys: [key],
-          name: item?.name ?? line.text,
-          category: item?.category ?? null,
-          status,
-          lit: false,
-          edited: false,
-          observations: [],
-        }
-        sources.set(key, card)
+      let entry = this.sources.get(key)
+      if (!entry) {
+        entry = { itemId, status, lit: false, records: [] }
+        this.sources.set(key, entry)
       }
-      card.lit ||= lit
-      if (statusRank[status] > statusRank[card.status]) card.status = status
-      card.observations.push({ index: frame.index, timestampUs: frame.timestampUs, line })
+      const observation = { index: frame.index, timestampUs: frame.timestampUs, line }
+      entry.records.push(observation)
+      if (!entry.best || compareEvidence(observation, entry.best) < 0) entry.best = observation
+      entry.lit ||= (status === 'exact' || status === 'approximate') && line.icon?.status === 'colored'
+      if (statusRank[status] > statusRank[entry.status]) entry.status = status
     }
   }
 
-  // 从“未点亮图鉴”中人工补录的条目可能没有任何 OCR 证据。
-  for (const key of Object.keys(edits)) {
-    if (sources.has(key) || !key.startsWith('id:')) continue
-    const item = byId.get(Number(key.slice(3)))
-    if (item)
-      sources.set(key, {
-        key,
-        itemId: item.id,
-        name: item.name,
-        category: item.category,
-        sourceKeys: [key],
-        lit: false,
-        status: 'failed',
-        edited: false,
-        observations: [],
-      })
+  /** 投影当前来源与草稿。按来源数量整理摘要；只在打开详情时展开此时已经返回的证据。
+   * @param {Edits} edits 用户修改，后确认的修改优先。
+   * @returns {ResultCard[]} 独立的展示快照。
+   */
+  snapshot(edits: Edits = {}): ResultCard[] {
+    const merged = new Map<string, { card: ResultCard; spans: Array<{ records: Observation[]; length: number }> }>()
+    const keys = new Set([...this.sources.keys(), ...Object.keys(edits)])
+    for (const sourceKey of keys) {
+      const source = this.sources.get(sourceKey)
+      const originalId = source?.itemId ?? (sourceKey.startsWith('id:') ? Number(sourceKey.slice(3)) : null)
+      const original = originalId === null ? undefined : this.byId.get(originalId)
+      if (!source && !original) continue
+      const edited = Object.hasOwn(edits, sourceKey)
+      const itemId = edited ? edits[sourceKey].itemId : originalId
+      const item = itemId === null ? undefined : this.byId.get(itemId)
+      const key = item ? 'id:' + item.id : edited ? 'excluded:' + sourceKey : sourceKey
+      let group = merged.get(key)
+      if (!group) {
+        // 固定每个来源当前的长度；以后追加的帧无法改变已打开详情的内容。
+        const spans: Array<{ records: Observation[]; length: number }> = []
+        let expanded: Observation[] | undefined
+        const card: ResultCard = {
+          key, itemId: item?.id ?? null, category: item?.category ?? null, name: item?.name ?? original?.name ?? '',
+          status: 'failed', edited: false, lit: false, sourceKeys: [],
+          /** 按需展开当前卡片的固定证据范围。
+           * @returns {Observation[]} 置信度优先排列的证据。
+           */
+          get observations() {
+            if (!expanded) {
+              expanded = []
+              for (const span of spans) for (let i = 0; i < span.length; i++) expanded.push(span.records[i])
+              expanded.sort(compareEvidence)
+            }
+            return expanded
+          },
+        }
+        group = { card, spans }
+        merged.set(key, group)
+      }
+      const { card, spans } = group
+      card.sourceKeys.push(sourceKey)
+      if (source) {
+        spans.push({ records: source.records, length: source.records.length })
+        card.lit ||= source.lit
+        if (statusRank[source.status] > statusRank[card.status]) card.status = source.status
+        if (source.best && (!card.bestObservation || compareEvidence(source.best, card.bestObservation) < 0)) {
+          card.bestObservation = source.best
+          if (!item) card.name = source.best.line.text
+        }
+      }
+    }
+    // 独立应用人工确认的顺序，结果不受后到帧、来源插入次序或 JSON 往返影响。
+    for (const [sourceKey, edit] of Object.entries(edits)) {
+      if (!this.sources.has(sourceKey) && !(sourceKey.startsWith('id:') && this.byId.has(Number(sourceKey.slice(3))))) continue
+      const key = edit.itemId !== null && this.byId.has(edit.itemId) ? 'id:' + edit.itemId : 'excluded:' + sourceKey
+      const card = merged.get(key)?.card
+      if (card) { card.edited = true; card.lit = card.itemId !== null && edit.lit }
+    }
+    return [...merged.values()].map(group => group.card)
+      .sort((a,b) => (a.itemId ?? Infinity) - (b.itemId ?? Infinity) || a.key.localeCompare(b.key))
   }
+}
 
-  // 人工重新归属可能合并多个旧卡片。保留每个来源及所有证据。
-  const merged = new Map<string, ResultCard>()
-  for (const source of sources.values()) {
-    const edit = Object.hasOwn(edits, source.key) ? edits[source.key] : undefined
-    const target = edit?.itemId != null ? byId.get(edit.itemId) : undefined
-    if (edit) {
-      source.edited = true
-      source.itemId = target?.id ?? null
-      source.lit = !!target && edit.lit
-      source.name = target?.name ?? source.name
-      source.category = target?.category ?? null
-    }
-    source.key = source.itemId !== null ? 'id:' + source.itemId : edit ? 'excluded:' + source.key : source.key
-    const existing = merged.get(source.key)
-    if (!existing) {
-      merged.set(source.key, source)
-      continue
-    }
-    if (source.edited && !existing.edited) existing.lit = source.lit
-    else if (source.edited === existing.edited) existing.lit ||= source.lit
-    existing.edited ||= source.edited
-    existing.sourceKeys.push(...source.sourceKeys)
-    for (const observation of source.observations) existing.observations.push(observation)
-    if (statusRank[source.status] > statusRank[existing.status]) existing.status = source.status
-  }
-  const cards = [...merged.values()]
-  for (const card of cards) {
-    card.observations.sort(compareEvidence)
-    if (card.itemId === null && card.observations.length) card.name = card.observations[0].line.text
-  }
-  return cards.sort((a, b) => (a.itemId ?? Infinity) - (b.itemId ?? Infinity) || a.key.localeCompare(b.key))
+/** 使用与实时任务相同的聚合规则复现旧任务和导出结果。
+ * @param {FrameEvidence[]} frames 任意返回顺序的完整原始帧。
+ * @param {Catalog} catalog 任务中的词库。
+ * @param {Thresholds} thresholds 当前阈值。
+ * @param {Edits} edits 可选人工修改。
+ * @returns {ResultCard[]} 可在详情查看原始证据的图鉴结果。
+ */
+export function deriveResults(frames: FrameEvidence[], catalog: Catalog, thresholds: Thresholds, edits: Edits = {}): ResultCard[] {
+  const accumulator = new ResultAccumulator(catalog, thresholds)
+  for (const frame of frames) accumulator.add(frame)
+  return accumulator.snapshot(edits)
 }
 
 /** 生成首版点亮图鉴导出结构。

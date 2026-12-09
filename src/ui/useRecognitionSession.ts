@@ -3,11 +3,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Catalog } from '../catalog'
 import { exportBackup, exportSavedBackup, importBackup, loadTask, relinkVideo, saveEdits, saveTask, type HistoryTask, type TaskSummary, type VideoMeta } from '../history'
 import { modelVersion } from '../models'
-import type { FrameEvidence } from '../recognition/types'
-import { deriveResults, exportLit, type Edits } from '../tasks/results'
+import { applyEdit, ResultAccumulator, exportLit, type Edits } from '../tasks/results'
 import { RecognitionTask, type TaskProgress } from '../tasks/scheduler'
 import { loadSettings, saveSettings, type TaskSettings, type Thresholds } from '../tasks/settings'
-import { openVideo } from '../video'
+import { waitForForeground } from '../tasks/watchdog'
+import { openVideo, type DecodedFrame } from '../video'
 import type { RecognitionPageProps } from './Workspace'
 
 /** 当前录屏或历史任务的独立数据上下文。 */
@@ -58,23 +58,52 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
   const [defaults, setDefaults] = useState(loadSettings)
   const [draft, setDraft] = useState<Draft>()
   const [progress, setProgress] = useState<TaskProgress>()
-  const [liveFrames, setLiveFrames] = useState<FrameEvidence[]>([])
+  const [publishedFrames, setPublishedFrames] = useState(0)
+  const liveIndex = useRef<ResultAccumulator | null>(null)
+  const currentDraft = useRef<Draft | undefined>(undefined)
+  const previewCanvas = useRef<HTMLCanvasElement>(null)
+  const previewStamp = useRef<HTMLSpanElement>(null)
   const [busy, setBusy] = useState(id ? '正在读取历史任务' : '')
   const [error, setError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const engine = useRef<RecognitionTask | null>(null)
+  const videoCheck = useRef<AbortController | null>(null)
   const localRoute = useRef<string | null | undefined>(undefined)
   const task = session?.task
   const activeCatalog = session?.catalog ?? catalog
   const settings = task?.settings ?? engine.current?.settings ?? defaults
   const thresholds = draft?.thresholds ?? task?.thresholds ?? settings
   const edits = draft?.edits ?? task?.edits
-  const frames = task?.frames ?? liveFrames
-  const cards = useMemo(() => deriveResults(frames, activeCatalog, thresholds, edits), [frames, activeCatalog, thresholds, edits])
-  const dirty = useMemo(() => !!task && !!draft && (task.thresholds.low !== draft.thresholds.low
+  const live = liveIndex.current
+  const index = useMemo(() => {
+    if (live) return live
+    const next = new ResultAccumulator(activeCatalog, { high: thresholds.high, low: thresholds.low })
+    for (const frame of task?.frames ?? []) next.add(frame)
+    return next
+  }, [live, activeCatalog, task?.frames, thresholds.high, thresholds.low])
+  const cards = useMemo(() => index.snapshot(edits), [index, edits, publishedFrames])
+  const dirty = useMemo(() => !!draft && (!task || task.thresholds.low !== draft.thresholds.low
     || task.thresholds.high !== draft.thresholds.high || JSON.stringify(task.edits) !== JSON.stringify(draft.edits)), [task, draft])
   const running = !!engine.current
   const locked = !!busy || running
+  const canEdit = !busy && (!!task || (running && ['running', 'pausing', 'paused'].includes(progress?.status ?? '')))
+
+  /** 同步保存最新草稿，保证事件回调和异步保存都能识别其版本。
+   * @param {Draft|undefined} changes 新草稿或已清空状态。
+   * @returns {void} 同时刷新界面。
+   */
+  function changeDraft(changes?: Draft): void {
+    currentDraft.current = changes
+    setDraft(changes)
+  }
+
+  /** 清除帧预览占用的画布存储及对应时间标签。
+   * @returns {void} 释放本任务最后一次分发的缩略图。
+   */
+  function clearPreview(): void {
+    if (previewCanvas.current) previewCanvas.current.width = 0
+    if (previewStamp.current) previewStamp.current.textContent = ''
+  }
 
   /** 替换整份上下文，同时清理仅属于上一个任务的进度与草稿。
    * @param {Session} next 新录屏或历史任务；空值表示返回等待文件状态。
@@ -82,8 +111,10 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
    */
   function switchSession(next?: Session): void {
     setSession(next)
-    setDraft(undefined)
-    setLiveFrames([])
+    changeDraft()
+    liveIndex.current = null
+    setPublishedFrames(0)
+    clearPreview()
     setProgress(undefined)
     setError('')
   }
@@ -110,9 +141,12 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
   }, [id, loadAttempt])
 
   useEffect(() => () => {
+    videoCheck.current?.abort()
     const current = engine.current
     engine.current = null
     current?.stop()
+    liveIndex.current = null
+    clearPreview()
   }, [])
 
   /** 保存当前任务的修改或首次创建完整历史，失败时把草稿保留在页面。
@@ -131,7 +165,8 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
         : await saveTask(snapshot, source.video)
       const saved = { ...snapshot, videoMeta: summary.videoMeta }
       setSession({ ...source, task: saved, meta: summary.videoMeta, summary })
-      setDraft(undefined)
+      // 自动入库仅保存原始结果；人工保存仅清除本次真正写入的那份草稿。
+      if (changes && currentDraft.current === changes) changeDraft()
       localRoute.current = summary.id
       replaceTask(summary.id)
     } catch (reason) {
@@ -172,13 +207,23 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
         replaceTask(summary.id)
         return
       }
-      const video = await openVideo(file)
+      const controller = new AbortController()
+      videoCheck.current?.abort()
+      videoCheck.current = controller
       try {
+        const video = await waitForForeground(openVideo(file, controller.signal), {
+          milliseconds: 30_000, signal: controller.signal, message: '检查视频格式超时，请重试或选择其他视频。',
+          onLate: opened => opened.input.dispose(),
+        })
         const { width, height, duration } = video
+        video.input.dispose()
         switchSession({ catalog, video: file, meta: { name: file.name, type: file.type, size: file.size, width, height, duration } })
         localRoute.current = undefined
         replaceTask()
-      } finally { video.input.dispose() }
+      } finally {
+        controller.abort()
+        if (videoCheck.current === controller) videoCheck.current = null
+      }
     } catch (reason) { setError(String(reason)) }
     finally { setBusy('') }
   }
@@ -202,18 +247,41 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
     setError('')
     const createdAt = Date.now()
     const snapshot = { ...defaults }
+    const aggregate = new ResultAccumulator(catalog, snapshot)
+    liveIndex.current = aggregate
+    let lastPreview = -Infinity
+    /** 只在原帧转移前同步绘制缩小的预览，并在同一回调更新其帧号和时间。
+     * @param {DecodedFrame} source 当前将被分发给 Worker 的帧。
+     * @returns {void} 页面不持有原始视频帧。
+     */
+    function drawPreview(source: DecodedFrame): void {
+      const canvas = previewCanvas.current
+      const stamp = previewStamp.current
+      const now = performance.now()
+      if (!canvas || !stamp || now - lastPreview < 150) return
+      const scale = Math.min(1, 480 / Math.max(source.frame.displayWidth, source.frame.displayHeight))
+      const width = Math.max(1, Math.round(source.frame.displayWidth * scale))
+      const height = Math.max(1, Math.round(source.frame.displayHeight * scale))
+      if (canvas.width !== width) canvas.width = width
+      if (canvas.height !== height) canvas.height = height
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.drawImage(source.frame, 0, 0, width, height)
+      stamp.textContent = '第 ' + source.index + ' 帧 · 视频 ' + (source.timestampUs / 1e6).toFixed(3) + ' 秒'
+      lastPreview = now
+    }
     const current = new RecognitionTask(crypto.randomUUID(), session.video, catalog, snapshot, (value, frame) => {
-      if (!frame && engine.current === current) setProgress(value)
-    })
+      if (engine.current !== current) return
+      if (frame) aggregate.add(frame)
+      else setProgress(value)
+    }, drawPreview)
     engine.current = current
     setProgress(current.progress)
-    // 逐帧结果保留在调度器，按固定节拍向 React 发布新证据和耗时。
-    let count = 0
+    // 新帧已经加入索引，节拍只发布计数和轻量卡片摘要。
     const timer = window.setInterval(() => {
+      if (engine.current !== current) return
       setProgress(current.progress)
-      if (count === current.frames.length) return
-      count = current.frames.length
-      setLiveFrames(current.frames.slice())
+      setPublishedFrames(current.frames.length)
     }, 450)
     try {
       const finished: TaskProgress = await current.run().catch(reason => ({ ...current.progress, status: 'error', error: String(reason) }))
@@ -223,14 +291,16 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
         elapsedMs: finished.elapsedMs, videoMeta: session.meta, settings: snapshot,
         thresholds: { high: snapshot.high, low: snapshot.low }, edits: {}, frames: current.frames }
       const source = { ...session, task: completed }
+      engine.current = null
       setSession(source)
       setProgress(finished)
+      setPublishedFrames(current.frames.length)
       if (finished.error) setError(finished.error)
-      if (status === 'finished') await persist(source).catch(() => { /* 保留内存结果供重试或导出。 */ })
+      if (status === 'finished') await persist(source).catch(() => { /* 保留内存结果和草稿供重试。 */ })
     } finally {
       window.clearInterval(timer)
       if (engine.current === current) engine.current = null
-      setLiveFrames([])
+      clearPreview()
     }
   }
 
@@ -241,7 +311,10 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
   function configure(values: TaskSettings): boolean {
     if (locked) return false
     try {
-      if (task) setDraft({ edits: edits ?? {}, thresholds: { high: values.high, low: values.low } })
+      if (task) {
+        if (thresholds.high !== values.high || thresholds.low !== values.low) liveIndex.current = null
+        changeDraft({ edits: currentDraft.current?.edits ?? task.edits, thresholds: { high: values.high, low: values.low } })
+      }
       else { saveSettings(values); setDefaults(values) }
       setError('')
       return true
@@ -255,10 +328,10 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
    * @returns {void} 仅更新页面草稿。
    */
   function edit(keys: string[], itemId: number | null, lit: boolean): void {
-    if (!task || locked) return
-    const updated = { ...edits }
-    for (const key of keys) updated[key] = { itemId, lit: itemId !== null && lit }
-    setDraft({ edits: updated, thresholds })
+    if (!canEdit) return
+    const previous = currentDraft.current
+    changeDraft({ edits: applyEdit(previous?.edits ?? task?.edits ?? {}, keys, itemId, lit),
+      thresholds: previous?.thresholds ?? { high: thresholds.high, low: thresholds.low } })
   }
 
   /** 使用当前草稿生成可下载的数据。
@@ -282,7 +355,7 @@ export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guar
     finally { setBusy('') }
   }
 
-  return { session, task, activeCatalog, cards, dirty, settings, thresholds, progress, busy, error, locked, running, engine,
+  return { session, task, activeCatalog, cards, dirty, settings, thresholds, progress, busy, error, locked, running, canEdit, engine, previewCanvas, previewStamp,
     start, configure, choose, edit, writeExport, retry: () => setLoadAttempt(n => n + 1),
     save: () => session && persist(session, draft).catch(() => { /* persist 已展示错误，保留草稿。 */ }) }
 }
