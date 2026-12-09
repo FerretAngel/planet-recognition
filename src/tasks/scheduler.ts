@@ -1,9 +1,9 @@
 /** 对本地视频逐帧施加背压、调度独立识别线程并保留已完成的原始证据。 */
 import { foregroundTimeout, waitForForeground } from './watchdog'
 import { MP4 } from 'mediabunny'
-import type { Catalog } from '../catalog'
+import { recognitionCatalog, type Catalog } from '../catalog'
 import type { FrameEvidence } from '../recognition/types'
-import { openVideo, readFrames, type DecodedFrame, type OpenedVideo } from '../video'
+import { openVideo, readFrames, readImageFrame, type DecodedFrame, type OpenedVideo } from '../video'
 import { maxWorkers, validThresholds, type TaskSettings } from './settings'
 
 /** 任务引擎状态，finished 后由页面持久化再显示已完成。 */
@@ -80,6 +80,7 @@ export class RecognitionTask {
    * @param {TaskSettings} settings 任务设置。
    * @param {Function} onProgress 进度及新证据通知。
    * @param {Function} onDispatch 帧第一次分发前同步借用该帧绘制预览，句柄由任务释放。
+   * @param {string} kind 待处理的素材类型。
    */
   constructor(
     readonly id: string,
@@ -88,6 +89,7 @@ export class RecognitionTask {
     settings: TaskSettings,
     private onProgress: (progress: TaskProgress, frame?: FrameEvidence) => void,
     private onDispatch?: (frame: DecodedFrame) => void,
+    private readonly kind: 'video' | 'image' = 'video',
   ) {
     if (
       !validThresholds(settings) ||
@@ -97,6 +99,7 @@ export class RecognitionTask {
     ) {
       throw new Error('任务设置无效')
     }
+    this.catalog = recognitionCatalog(catalog)
     this.settings = Object.freeze({ ...settings })
   }
 
@@ -347,32 +350,38 @@ export class RecognitionTask {
     try {
       if (this.abort.signal.aborted) throw new Error('任务已终止')
       const signal = this.abort.signal
-      video = await waitForForeground(openVideo(this.file, signal), {
-        milliseconds: 30_000,
-        message: '读取视频轨道超时',
-        signal,
-        onLate: (opened) => opened.input.dispose(),
-      })
-      frames = readFrames(video)
-      // AVC 的一个视频样本对应一个访问单元，其余容器在解码结束时取得总数。
-      const input = video.input
-      /** 读取可验证的一帧一访问单元的视频样本总数。
-       * @returns {Promise<number|null>} 样本数，或其他容器的未知帧数。
-       */
-      const countSamples = async () => {
-        if ((await input.getFormat()) !== MP4) return null
-        const track = await input.getPrimaryVideoTrack()
-        if (!track || (await track.getCodec()) !== 'avc') return null
-        const { packetCount } = await track.computePacketStats()
-        return Number.isSafeInteger(packetCount) && packetCount > 0 ? packetCount : null
+      if (this.kind === 'image') {
+        frames = readImageFrame(this.file)
+        this.total = 1
+      } else {
+        video = await waitForForeground(openVideo(this.file, signal), {
+          milliseconds: 30_000,
+          message: '读取视频轨道超时',
+          signal,
+          onLate: (opened) => opened.input.dispose(),
+        })
+        frames = readFrames(video)
+        // AVC 的一个视频样本对应一个访问单元，其余容器在解码结束时取得总数。
+        const input = video.input
+        /** 读取可验证的一帧一访问单元的视频样本总数。
+         * @returns {Promise<number|null>} 样本数，或其他容器的未知帧数。
+         */
+        const countSamples = async () => {
+          if ((await input.getFormat()) !== MP4) return null
+          const track = await input.getPrimaryVideoTrack()
+          if (!track || (await track.getCodec()) !== 'avc') return null
+          const { packetCount } = await track.computePacketStats()
+          return Number.isSafeInteger(packetCount) && packetCount > 0 ? packetCount : null
+        }
+        this.total = await waitForForeground(countSamples(), {
+          milliseconds: 30_000,
+          message: '读取视频帧数超时',
+          signal,
+        })
       }
-      this.total = await waitForForeground(countSamples(), {
-        milliseconds: 30_000,
-        message: '读取视频帧数超时',
-        signal,
-      })
       if (this.state === 'initializing') {
-        for (let i = 0; i < this.settings.workers; i++) this.openWorker()
+        const count = this.kind === 'image' ? 1 : this.settings.workers
+        for (let i = 0; i < count; i++) this.openWorker()
         this.notify()
       }
       while (this.state !== 'stopping' && this.state !== 'error') {

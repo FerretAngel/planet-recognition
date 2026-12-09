@@ -16,6 +16,7 @@ export function recognitionVersions() {
   for (const path of [
     'src/runtime.ts',
     'src/video.ts',
+    'src/catalog.ts',
     'src/models.ts',
     'src/model-assets.json',
     'src/tasks/recognition.worker.ts',

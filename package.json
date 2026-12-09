@@ -12,7 +12,7 @@
     "sync:catalog": "node scripts/sync-catalog.mjs",
     "check:recognition": "node scripts/check-recognition.mjs",
     "check:task": "node scripts/check-task.mjs",
-    "check:history": "node scripts/check-history.mjs",
+    "check:projects": "node scripts/check-projects.mjs",
     "check:live": "node scripts/check-live-results.mjs",
     "check:recovery": "node scripts/check-task-recovery.mjs",
     "check:ui": "node scripts/check-ui.mjs",
@@ -20,11 +20,11 @@
     "check:task:colors": "node scripts/check-task-colors.mjs"
   },
   "dependencies": {
+    "@formkit/auto-animate": "^0.11.0",
     "@heroui/react": "^2.8.10",
     "@heroui/theme": "^2.4.26",
     "@noble/hashes": "^2.5.0",
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/react-virtual": "^3.14.32",
     "@techstark/opencv-js": "4.11.0-release.1",
     "clipper-lib": "6.4.2",
     "framer-motion": "^12.43.0",

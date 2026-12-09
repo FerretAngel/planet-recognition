@@ -12,7 +12,7 @@ export default defineConfig({
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build }) })
     },
   }],
-  optimizeDeps: { include: ['react-dom/client', 'idb', 'yaml', 'mediabunny', 'onnxruntime-web/webgpu', 'clipper-lib', '@techstark/opencv-js', '@heroui/react', '@tanstack/react-virtual', 'lucide-react'] },
+  optimizeDeps: { include: ['react-dom/client', 'idb', 'yaml', 'mediabunny', 'onnxruntime-web/webgpu', 'clipper-lib', '@techstark/opencv-js', '@heroui/react', '@formkit/auto-animate/react', 'lucide-react'] },
   worker: { format: 'es' },
   build: { target: 'es2022' },
 })

@@ -1,5 +1,5 @@
 /** 使用任务 Wiki 词库对每个文字框匹配，并按同帧进度数字排除分组标题。 */
-import type { Catalog } from '../catalog'
+import { isRecognitionCategory, type Catalog } from '../catalog'
 import type { LineEvidence, OcrLine } from './types'
 
 /** 规范化条目名及 OCR 名称。
@@ -48,6 +48,7 @@ function decimalText(value: string): string {
 export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvidence[] {
   const names = new Map<string, number[]>()
   for (const item of catalog.items) {
+    if (!isRecognitionCategory(item.category)) continue
     const key = normalize(item.name)
     const entries = names.get(key) ?? []
     entries.push(item.id)

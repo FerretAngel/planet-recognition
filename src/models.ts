@@ -38,7 +38,8 @@ export const modelVersion = manifest.version
  * @returns {Promise<Uint8Array<ArrayBuffer>>} 已校验的文件内容。
  */
 async function fetchVerified(path: string, expected: string): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await fetch(`${import.meta.env.BASE_URL}models/${manifest.version}/${path}`)
+  // 校验后的模型由 IndexedDB 缓存，首次并行打开时避免重复争写浏览器 HTTP 缓存。
+  const response = await fetch(`${import.meta.env.BASE_URL}models/${manifest.version}/${path}`, { cache: 'no-store' })
   if (!response.ok) throw new Error(`模型文件下载失败（${response.status}）：${path}`)
   const buffer = await response.arrayBuffer()
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))

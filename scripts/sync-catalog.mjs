@@ -1,4 +1,4 @@
-/** 从指定的 planet_wiki 提交生成四类图鉴、分组计数与可离线展示的原图。 */
+/** 从指定的 planet_wiki 提交生成六类图鉴、分组计数与可离线展示的原图。 */
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
@@ -55,7 +55,7 @@ try {
     return [path, object.split(" ")[2]];
   }));
   const images = JSON.parse(read("src/lib/optimized-assets.json")).images;
-  const supported = new Set(["plants", "creatures", "materials", "cooking"]);
+  const supported = new Set(["plants", "creatures", "materials", "cooking", "furniture", "appearance"]);
   const definitions = read("src/lib/codex.ts").split("export const codexCategories = [")[1].split("] as const")[0];
   const categories = Array.from(definitions.matchAll(/\["([^"]+)",\s*"([^"]+)"\]/g), ([, key, name]) => ({ key, name })).filter(row => supported.has(row.key));
   if (categories.length !== supported.size) throw new Error("Wiki 分类定义缺失");
@@ -70,10 +70,12 @@ try {
   }
   for (const row of data("creatures")) detail.set(row.id, { ...row, subcategory: row.cat });
   for (const row of data("cooking")) detail.set(row.productId, { ...row, subcategory: row.appliance });
+  for (const row of data("furniture").items) detail.set(row.id, { ...row, subcategory: row.group });
+  for (const row of data("appearance").items) detail.set(row.id, { ...row, subcategory: row.category });
   const materials = data("materials");
   const groups = new Map();
   const groupTotals = Object.create(null);
-  for (const row of rows.filter(row => row.homepageExclusion === "package_separate")) {
+  for (const row of rows.filter(row => row.category !== "appearance" && row.category !== "furniture" && row.homepageExclusion === "package_separate")) {
     const members = new Set((row.configuredMembers || []).map(member => member.id));
     const name = row.name.normalize("NFKC").replace(/\s/g, "");
     for (const key of new Set([name, name.replaceAll("·", "")])) {
@@ -85,7 +87,7 @@ try {
   const sources = new Map();
   const items = rows.filter(row => !row.homepageExclusion).map(row => {
     const topic = detail.get(row.id);
-    const icon = [row.icon, topic?.icon, materials[row.id]?.icon].filter(Boolean)
+    const icon = [row.icon, topic?.icon, materials[row.id]?.icon, topic?.iconBig].filter(Boolean)
       .map(path => "/assets/" + path.replace(/^\/?(?:assets\/)?/, ""))
       .map(path => "public" + (images[path] || path))
       .find(path => tree.has(path));

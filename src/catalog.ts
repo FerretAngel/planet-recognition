@@ -1,8 +1,25 @@
-/** 读取发布包中的 Wiki 快照，并在 IndexedDB 保留任务引用的各版本。 */
+/** 读取发布包中的 Wiki 快照，并在 IndexedDB 保留项目引用的各版本。 */
 import { openDB } from "idb";
 
 /** 游戏图鉴的首版分类键。 */
-export type Category = "plants" | "creatures" | "materials" | "cooking";
+export type Category = "plants" | "creatures" | "materials" | "cooking" | "furniture" | "appearance";
+
+/** 判断大类是否支持从视频或截图自动识别。
+ * @param {Category} category Wiki 大分类。
+ * @returns {boolean} 是否进入 OCR 词库。
+ */
+export function isRecognitionCategory(category: Category): boolean {
+  return category !== "furniture" && category !== "appearance";
+}
+
+/** 从完整项目图鉴中生成识别线程所需的四类快照。
+ * @param {Catalog} catalog 项目固定版本的全部图鉴。
+ * @returns {Catalog} 包含自动识别分类、词条与 OCR 分组计数的快照。
+ */
+export function recognitionCatalog(catalog: Catalog): Catalog {
+  return { ...catalog, categories: catalog.categories.filter(row => isRecognitionCategory(row.key)),
+    items: catalog.items.filter(item => isRecognitionCategory(item.category)) };
+}
 
 /** Wiki 快照中供校对和统计使用的图鉴。 */
 export interface CatalogItem {
@@ -24,18 +41,18 @@ export interface Catalog {
   sha: string;
   /** 分类键及 Wiki 展示名。 */
   categories: Array<{ key: Category; name: string }>;
-  /** 识别范围内的有效条目。 */
+  /** 全部可收集条目。 */
   items: CatalogItem[];
   /** 分组标题对应的有效成员总数。 */
   groupTotals: Record<string, number[]>;
 }
 
-/** 按提交读取词库；新任务使用部署资源声明的版本，历史任务可指定旧版本。
- * @param {string} requestedSha 历史任务引用的提交，可省略。
+/** 按提交读取词库，新项目使用部署资源声明的版本，已有项目可指定其固定版本。
+ * @param {string} requestedSha 项目引用的提交，可省略。
  * @returns {Promise<Catalog>} 完整校验并缓存的图鉴快照。
  */
 export async function loadCatalog(requestedSha?: string): Promise<Catalog> {
-  const db = await openDB("planet-catalog", 1, {
+  const db = await openDB("planet-project-catalog", 1, {
     upgrade(database) {
       database.createObjectStore("versions", { keyPath: "sha" });
       database.createObjectStore("settings");

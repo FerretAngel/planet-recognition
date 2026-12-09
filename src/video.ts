@@ -89,11 +89,15 @@ export async function findEvidenceSample(video: OpenedVideo, timestampUs: number
  * 按识别时保留的微秒时间戳从原始视频获取证据画面。
  * @param {Blob} file 关联的原视频。
  * @param {number} timestampUs 逐帧解码时取得的时间戳。
+ * @param {AbortSignal} [signal] 切换结果或关闭时停止视频读取。
  * @returns {Promise<ImageBitmap>} 可绘制并由调用方释放的截图。
  */
-export async function getEvidenceFrame(file: Blob, timestampUs: number): Promise<ImageBitmap> {
-  const video = await openVideo(file)
+export async function getEvidenceFrame(file: Blob, timestampUs: number, signal?: AbortSignal): Promise<ImageBitmap> {
+  const video = await openVideo(file, signal)
+  const stop = () => video.input.dispose()
+  signal?.addEventListener('abort', stop, { once: true })
   try {
+    if (signal?.aborted) throw new Error('已切换识别结果')
     const sample = await findEvidenceSample(video, timestampUs)
     try {
       const frame = sample.toVideoFrame()
@@ -106,6 +110,18 @@ export async function getEvidenceFrame(file: Blob, timestampUs: number): Promise
       sample.close()
     }
   } finally {
+    signal?.removeEventListener('abort', stop)
     video.input.dispose()
   }
+}
+
+/** 将浏览器可解码的截图按显示方向转换成一帧，可与视频共用调度、预览和推理路径。
+ * @param {Blob} file 截图原件。
+ * @returns {AsyncGenerator<DecodedFrame>} 一帧索引为零且由接收者拥有的像素。
+ */
+export async function* readImageFrame(file: Blob): AsyncGenerator<DecodedFrame> {
+  const image = await createImageBitmap(file)
+  try {
+    yield { frame: new VideoFrame(image, { timestamp: 0 }), index: 0, timestampUs: 0 }
+  } finally { image.close() }
 }

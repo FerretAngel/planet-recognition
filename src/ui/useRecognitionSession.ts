@@ -1,361 +1,501 @@
-/** 协调录屏识别、历史入库和页面草稿的生命周期。 */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+/** 在一个项目内串行运行视频和截图，按素材保存证据，独立提交人工收集决定。 */
+import { useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react'
 import type { Catalog } from '../catalog'
-import { exportBackup, exportSavedBackup, importBackup, loadTask, relinkVideo, saveEdits, saveTask, type HistoryTask, type TaskSummary, type VideoMeta } from '../history'
+import * as db from '../projects'
 import { modelVersion } from '../models'
-import { applyEdit, ResultAccumulator, exportLit, type Edits } from '../tasks/results'
+import type { FrameEvidence } from '../recognition/types'
+import { exportLit, ProjectResultIndex, type ProjectItemResult } from '../tasks/results'
 import { RecognitionTask, type TaskProgress } from '../tasks/scheduler'
-import { loadSettings, saveSettings, type TaskSettings, type Thresholds } from '../tasks/settings'
+import { loadSettings, maxWorkers, saveSettings, type TaskSettings } from '../tasks/settings'
 import { waitForForeground } from '../tasks/watchdog'
 import { openVideo, type DecodedFrame } from '../video'
-import type { RecognitionPageProps } from './Workspace'
 
-/** 当前录屏或历史任务的独立数据上下文。 */
-interface Session {
-  /** 此次任务绑定的词库。 */
+/** 一次页面发布所需的数据。 */
+interface ProjectView {
+  /** 当前项目摘要。 */
+  project?: db.ProjectSummary
+  /** 项目所用的六类词库。 */
   catalog: Catalog
-  /** 录屏信息，导入后仍可展示。 */
-  meta: VideoMeta
-  /** 当前可用于帧回看的本地原片。 */
-  video?: Blob
-  /** 已停止的识别快照，包含上次保存的修正。 */
-  task?: HistoryTask
-  /** 入库成功后获得的版本与摘要。 */
-  summary?: TaskSummary
+  /** 原始文件与已返回证据。 */
+  assets: db.LoadedAsset[]
+  /** 按图鉴 ID 建立的识别证据索引。 */
+  results: ReadonlyMap<number, ProjectItemResult>
+  /** 已持久化的自动结果，清理原始证据后仍可独立读取。 */
+  savedAutomatic: ReadonlySet<number>
+  /** 项目的人工覆盖。 */
+  overrides: db.CollectionOverrides
+  /** 正在写入人工决定的卡片。 */
+  pendingIds: ReadonlySet<number>
+  /** 尚有最后一批结果等待重试保存的素材。 */
+  unsavedIds: ReadonlySet<string>
+  /** 所有尚未落盘的证据已经导出了完整备份。 */
+  backedUpUnsaved: boolean
+  /** 新添加素材的识别参数。 */
+  settings: TaskSettings
+  /** 当前素材及其进度。 */
+  activeId?: string
+  /** 调度器最近一次快照。 */
+  progress?: TaskProgress
+  /** 队列仍在运行或保存最后一批结果。 */
+  running: boolean
+  /** 当前数据操作。 */
+  busy: string
+  /** 应向用户展示的错误。 */
+  error: string
 }
 
-/** 用户已在页面中确认、尚未持久化的修改。 */
-interface Draft {
-  /** 修改后的关联和点亮值。 */
-  edits: Edits
-  /** 结果分类阈值。 */
-  thresholds: Thresholds
+/** 解析原始素材并从浏览器显示方向读取尺寸，限制文件打开时间。
+ * @param {File} file 本地原件。
+ * @param {db.AssetKind} kind 输入类型。
+ * @param {AbortSignal} signal 项目退出时中止。
+ * @returns {Promise<db.AssetMeta>} 源文件的实际尺寸和时长。
+ */
+async function inspect(file: File, kind: db.AssetKind, signal: AbortSignal): Promise<db.AssetMeta> {
+  if (kind === 'image') {
+    const image = await waitForForeground(createImageBitmap(file), {
+      milliseconds: 30_000, message: '读取截图超时', signal, onLate: item => item.close(),
+    })
+    try { return { width: image.width, height: image.height, duration: 0 } }
+    finally { image.close() }
+  }
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  if (signal.aborted) abort()
+  else signal.addEventListener('abort', abort, { once: true })
+  try {
+    const video = await waitForForeground(openVideo(file, controller.signal), {
+      milliseconds: 30_000, message: '检查视频格式超时', signal: controller.signal,
+      onLate: item => item.input.dispose(),
+    })
+    try { return { width: video.width, height: video.height, duration: video.duration } }
+    finally { video.input.dispose() }
+  } finally {
+    signal.removeEventListener('abort', abort)
+    abort()
+  }
 }
 
-/** 触发浏览器下载并在下载开始后释放临时 URL。
- * @param {Blob} blob 用于下载的文件。
- * @param {string} name 展示在下载列表里的文件名。
- * @returns {void} 下载交由浏览器管理。
+/** 下载导出结果，并释放临时 URL。
+ * @param {Blob} blob 备份或收集清单。
+ * @param {string} name 下载名称。
+ * @returns {void} 将文件交给浏览器。
  */
 function download(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
+  const url = URL.createObjectURL(blob)
   link.href = url
   link.download = name
   document.body.append(link)
-  try { link.click() } finally {
-    link.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 30000)
-  }
+  try { link.click() }
+  finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 30000) }
 }
 
-/** 管理同一页面的新建识别及历史恢复，并将离开保护登记到工作台。
- * @param {RecognitionPageProps} props 已初始化的路由、词库及导航接口。
- * @returns {object} 渲染识别工作台所需的数据与操作。
- */
-export function useRecognitionSession({ catalog, id, replaceTask, setGuard, guarded }: RecognitionPageProps) {
-  const [session, setSession] = useState<Session>()
-  const [defaults, setDefaults] = useState(loadSettings)
-  const [draft, setDraft] = useState<Draft>()
-  const [progress, setProgress] = useState<TaskProgress>()
-  const [publishedFrames, setPublishedFrames] = useState(0)
-  const liveIndex = useRef<ResultAccumulator | null>(null)
-  const currentDraft = useRef<Draft | undefined>(undefined)
-  const previewCanvas = useRef<HTMLCanvasElement>(null)
-  const previewStamp = useRef<HTMLSpanElement>(null)
-  const [busy, setBusy] = useState(id ? '正在读取历史任务' : '')
-  const [error, setError] = useState('')
-  const [loadAttempt, setLoadAttempt] = useState(0)
-  const engine = useRef<RecognitionTask | null>(null)
-  const videoCheck = useRef<AbortController | null>(null)
-  const localRoute = useRef<string | null | undefined>(undefined)
-  const task = session?.task
-  const activeCatalog = session?.catalog ?? catalog
-  const settings = task?.settings ?? engine.current?.settings ?? defaults
-  const thresholds = draft?.thresholds ?? task?.thresholds ?? settings
-  const edits = draft?.edits ?? task?.edits
-  const live = liveIndex.current
-  const index = useMemo(() => {
-    if (live) return live
-    const next = new ResultAccumulator(activeCatalog, { high: thresholds.high, low: thresholds.low })
-    for (const frame of task?.frames ?? []) next.add(frame)
-    return next
-  }, [live, activeCatalog, task?.frames, thresholds.high, thresholds.low])
-  const cards = useMemo(() => index.snapshot(edits), [index, edits, publishedFrames])
-  const dirty = useMemo(() => !!draft && (!task || task.thresholds.low !== draft.thresholds.low
-    || task.thresholds.high !== draft.thresholds.high || JSON.stringify(task.edits) !== JSON.stringify(draft.edits)), [task, draft])
-  const running = !!engine.current
-  const locked = !!busy || running
-  const canEdit = !busy && (!!task || (running && ['running', 'pausing', 'paused'].includes(progress?.status ?? '')))
+/** 对一个打开项目的全部素材和证据进行操作，使用同一份状态协调异步回包。 */
+class ProjectSession {
+  private state: ProjectView
+  private index: ProjectResultIndex
+  private readonly listeners = new Set<() => void>()
+  private readonly pendingSaves = new Map<string, () => Promise<void>>()
+  private controller = new AbortController()
+  private engine?: RecognitionTask
+  private stopQueue = false
+  private operationCount = 0
 
-  /** 同步保存最新草稿，保证事件回调和异步保存都能识别其版本。
-   * @param {Draft|undefined} changes 新草稿或已清空状态。
-   * @returns {void} 同时刷新界面。
+  /** 使用当前发布词库渲染等待状态，加载完成后换成项目的实际版本。
+   * @param {string} id 项目 ID。
+   * @param {Catalog} catalog 发布时的词库。
+   * @param {RefObject<HTMLCanvasElement|null>} canvas 实时预览画布。
+   * @param {RefObject<HTMLElement|null>} stamp 当前素材帧信息显示位置。
    */
-  function changeDraft(changes?: Draft): void {
-    currentDraft.current = changes
-    setDraft(changes)
+  constructor(private readonly id: string, catalog: Catalog, private readonly canvas: RefObject<HTMLCanvasElement | null>,
+    private readonly stamp: RefObject<HTMLElement | null>) {
+    this.index = new ProjectResultIndex(catalog)
+    this.state = { catalog, assets: [], results: new Map(), savedAutomatic: new Set(), overrides: {}, settings: loadSettings(), pendingIds: new Set(),
+      unsavedIds: new Set(), backedUpUnsaved: false, running: false, busy: '正在打开项目', error: '' }
   }
 
-  /** 清除帧预览占用的画布存储及对应时间标签。
-   * @returns {void} 释放本任务最后一次分发的缩略图。
+  /** 读取稳定的页面快照。
+   * @returns {ProjectView} 当前已发布状态。
    */
-  function clearPreview(): void {
-    if (previewCanvas.current) previewCanvas.current.width = 0
-    if (previewStamp.current) previewStamp.current.textContent = ''
+  snapshot = (): ProjectView => this.state
+
+  /** 订阅项目变更。
+   * @param {Function} notify 更新页面的回调。
+   * @returns {Function} 解除订阅。
+   */
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify)
+    return () => this.listeners.delete(notify)
   }
 
-  /** 替换整份上下文，同时清理仅属于上一个任务的进度与草稿。
-   * @param {Session} next 新录屏或历史任务；空值表示返回等待文件状态。
-   * @returns {void} 使下一次渲染使用新的结果。
+  /** 原子发布本次变更。
+   * @param {Partial<ProjectView>} change 要更新的字段。
+   * @returns {void} 唤醒订阅者。
    */
-  function switchSession(next?: Session): void {
-    setSession(next)
-    changeDraft()
-    liveIndex.current = null
-    setPublishedFrames(0)
-    clearPreview()
-    setProgress(undefined)
-    setError('')
+  private publish(change: Partial<ProjectView>) {
+    this.state = { ...this.state, ...change }
+    for (const listener of this.listeners) listener()
   }
 
-  // 在本页完成导入或入库时已经持有完整数据，只同步地址；外部路由需要实际加载。
-  useEffect(() => {
-    if (localRoute.current === id) return
-    let active = true
-    localRoute.current = null
-    switchSession()
-    if (!id) {
-      localRoute.current = undefined
-      setBusy('')
-      return
-    }
-    setBusy('正在读取历史任务')
-    loadTask(id).then(loaded => {
-      if (!active) return
-      switchSession({ ...loaded, meta: loaded.task.videoMeta })
-      localRoute.current = id
-    }).catch(reason => { if (active) setError(String(reason)) })
-      .finally(() => { if (active) setBusy('') })
-    return () => { active = false }
-  }, [id, loadAttempt])
-
-  useEffect(() => () => {
-    videoCheck.current?.abort()
-    const current = engine.current
-    engine.current = null
-    current?.stop()
-    liveIndex.current = null
-    clearPreview()
-  }, [])
-
-  /** 保存当前任务的修改或首次创建完整历史，失败时把草稿保留在页面。
-   * @param {Session} source 要写入的任务上下文。
-   * @param {Draft} changes 用户已经确认的页面修改。
-   * @returns {Promise<void>} 全部数据已提交，失败时抛出数据库错误。
+  /** 使用单调 revision 排除较早事务的覆盖。
+   * @param {db.ProjectSummary} project 数据库返回的项目摘要。
+   * @returns {void} 只发布较新的摘要。
    */
-  async function persist(source: Session, changes?: Draft): Promise<void> {
-    if (!source.task) return
-    const snapshot = changes ? { ...source.task, ...changes } : source.task
-    setBusy('正在保存至历史记录')
-    setError('')
-    try {
-      const summary = source.summary
-        ? await saveEdits(snapshot.id, snapshot.edits, snapshot.thresholds, source.summary.revision)
-        : await saveTask(snapshot, source.video)
-      const saved = { ...snapshot, videoMeta: summary.videoMeta }
-      setSession({ ...source, task: saved, meta: summary.videoMeta, summary })
-      // 自动入库仅保存原始结果；人工保存仅清除本次真正写入的那份草稿。
-      if (changes && currentDraft.current === changes) changeDraft()
-      localRoute.current = summary.id
-      replaceTask(summary.id)
-    } catch (reason) {
-      setError('保存失败，可导出备份或重试。' + String(reason))
-      throw reason
-    } finally { setBusy('') }
+  private accept(project: db.ProjectSummary) {
+    if (project.revision >= (this.state.project?.revision ?? 0)) this.publish({ project })
   }
 
-  useLayoutEffect(() => {
-    setGuard({
-      blocked: running ? '请先停止识别，再离开当前任务。' : busy || undefined,
-      dirty: dirty || (!!task && !session?.summary && (task.frames.length > 0 || task.status === 'finished')),
-      save: async () => { if (session) await persist(session, draft) },
-    })
-    return () => setGuard(null)
+  /** 更新单份素材，不替换同时添加或重新关联的其他素材。
+   * @param {string} id 素材标识。
+   * @param {Partial<db.LoadedAsset>} change 单素材变更。
+   * @returns {void} 素材列表更新。
+   */
+  private updateAsset(id: string, change: Partial<db.LoadedAsset>) {
+    this.publish({ assets: this.state.assets.map(asset => asset.id === id ? { ...asset, ...change } : asset) })
+  }
+
+  /** 运行有用户可见状态的数据操作，多个独立写入均结束后放开导航。
+   * @param {string} label 操作名称。
+   * @param {Function} operation 存储或导出操作。
+   * @returns {Promise<boolean>} 本次操作是否成功。
+   */
+  private async perform(label: string, operation: () => Promise<void>): Promise<boolean> {
+    this.operationCount++
+    this.publish({ busy: label, error: '' })
+    try { await operation(); return true }
+    catch (error) { this.publish({ error: error instanceof Error ? error.message : String(error) }); return false }
+    finally { if (!--this.operationCount) this.publish({ busy: '' }) }
+  }
+
+  /** 恢复项目或在打开失败后重试。
+   * @returns {Promise<boolean>} 是否读到持久化快照。
+   */
+  retryLoad = () => this.perform('正在打开项目', async () => {
+    const signal = this.controller.signal
+    const project = await db.loadProject(this.id)
+    if (signal.aborted) return
+    this.rebuild(project.catalog, project.assets)
+    this.publish({ project: project.summary, catalog: project.catalog, overrides: project.overrides, assets: project.assets })
   })
 
-  /** 接收用户所选文件，在校验通过后才替换已打开的任务。
-   * @param {File} file 本地选中的视频或备份。
-   * @param {'video'|'backup'|'relink'} kind 本次文件选择的用途。
-   * @returns {Promise<void>} 状态已切换或显示错误，原任务可在失败时继续编辑。
+  /** 在加载或移除某份旧证据后重建索引。
+   * @param {Catalog} catalog 项目词库。
+   * @param {db.LoadedAsset[]} assets 仍属于本项目的证据来源。
+   * @returns {void} 保留全部人工覆盖。
    */
-  async function readFile(file: File, kind: 'video' | 'backup' | 'relink'): Promise<void> {
-    setError('')
-    setBusy({ video: '正在检查视频格式', backup: '正在导入完整备份', relink: '正在核验原视频' }[kind])
-    try {
-      if (kind === 'relink') {
-        if (!session?.summary) return
-        const summary = await relinkVideo(session.summary.id, file, session.summary.revision)
-        setSession({ ...session, video: file, meta: summary.videoMeta, summary, task: { ...session.task!, videoMeta: summary.videoMeta } })
-        return
-      }
-      if (kind === 'backup') {
-        const summary = await importBackup(file)
-        const loaded = await loadTask(summary.id)
-        switchSession({ ...loaded, meta: loaded.task.videoMeta })
-        localRoute.current = summary.id
-        replaceTask(summary.id)
-        return
-      }
-      const controller = new AbortController()
-      videoCheck.current?.abort()
-      videoCheck.current = controller
-      try {
-        const video = await waitForForeground(openVideo(file, controller.signal), {
-          milliseconds: 30_000, signal: controller.signal, message: '检查视频格式超时，请重试或选择其他视频。',
-          onLate: opened => opened.input.dispose(),
-        })
-        const { width, height, duration } = video
-        video.input.dispose()
-        switchSession({ catalog, video: file, meta: { name: file.name, type: file.type, size: file.size, width, height, duration } })
-        localRoute.current = undefined
-        replaceTask()
-      } finally {
-        controller.abort()
-        if (videoCheck.current === controller) videoCheck.current = null
-      }
-    } catch (reason) { setError(String(reason)) }
-    finally { setBusy('') }
-  }
-
-  /** 先保护当前未保存结果，再执行所选文件的操作。
-   * @param {File | undefined} file 用户在系统对话框中选中的文件。
-   * @param {'video'|'backup'|'relink'} kind 文件入口类型。
-   * @returns {void} 取消文件选择时保持当前页面。
-   */
-  function choose(file: File | undefined, kind: 'video' | 'backup' | 'relink'): void {
-    if (!file || locked) return
-    if (kind === 'relink') void readFile(file, kind)
-    else guarded(() => { void readFile(file, kind) })
-  }
-
-  /** 创建新的调度器，定时刷新实时结果并在全部帧完成后入库。
-   * @returns {Promise<void>} 运行结束后保留完整或部分结果。
-   */
-  async function start(): Promise<void> {
-    if (locked || engine.current || !session?.video || task || id) return
-    setError('')
-    const createdAt = Date.now()
-    const snapshot = { ...defaults }
-    const aggregate = new ResultAccumulator(catalog, snapshot)
-    liveIndex.current = aggregate
-    let lastPreview = -Infinity
-    /** 只在原帧转移前同步绘制缩小的预览，并在同一回调更新其帧号和时间。
-     * @param {DecodedFrame} source 当前将被分发给 Worker 的帧。
-     * @returns {void} 页面不持有原始视频帧。
-     */
-    function drawPreview(source: DecodedFrame): void {
-      const canvas = previewCanvas.current
-      const stamp = previewStamp.current
-      const now = performance.now()
-      if (!canvas || !stamp || now - lastPreview < 150) return
-      const scale = Math.min(1, 480 / Math.max(source.frame.displayWidth, source.frame.displayHeight))
-      const width = Math.max(1, Math.round(source.frame.displayWidth * scale))
-      const height = Math.max(1, Math.round(source.frame.displayHeight * scale))
-      if (canvas.width !== width) canvas.width = width
-      if (canvas.height !== height) canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) return
-      context.drawImage(source.frame, 0, 0, width, height)
-      stamp.textContent = '第 ' + source.index + ' 帧 · 视频 ' + (source.timestampUs / 1e6).toFixed(3) + ' 秒'
-      lastPreview = now
+  private rebuild(catalog: Catalog, assets: db.LoadedAsset[]) {
+    this.index = new ProjectResultIndex(catalog)
+    const savedAutomatic = new Set<number>()
+    for (const asset of assets) {
+      const saved = asset.automaticIds && new Set(asset.automaticIds)
+      saved?.forEach(id => savedAutomatic.add(id))
+      for (const frame of asset.frames) this.index.add(asset.id, frame, asset.settings, saved)
     }
-    const current = new RecognitionTask(crypto.randomUUID(), session.video, catalog, snapshot, (value, frame) => {
-      if (engine.current !== current) return
-      if (frame) aggregate.add(frame)
-      else setProgress(value)
-    }, drawPreview)
-    engine.current = current
-    setProgress(current.progress)
-    // 新帧已经加入索引，节拍只发布计数和轻量卡片摘要。
+    this.publish({ results: this.index.snapshot(), savedAutomatic })
+  }
+
+  /** 挂载并读取项目。
+   * @returns {Function} 卸载时停止调度和素材读取，工作线程返回的结果仍执行收尾。
+   */
+  mount = () => {
+    this.controller = new AbortController()
+    void this.retryLoad()
+    return () => { this.controller.abort(); this.stop() }
+  }
+
+  /** 项目重命名即时落盘。
+   * @param {string} name 新名称。
+   * @returns {Promise<boolean>} 写入是否成功。
+   */
+  rename = (name: string) => this.perform('正在保存名称', async () => { this.accept(await db.renameProject(this.id, name)) })
+
+  /** 查询卡片最终收集状态，以人工决定覆盖全部素材。
+   * @param {number} id 图鉴 ID。
+   * @returns {boolean} 当前收集状态。
+   */
+  isCollected = (id: number) => this.state.overrides[id] ?? (this.state.savedAutomatic.has(id) || this.state.results.get(id)?.autoCollected === true)
+
+  /** 即时提交单项人工决定，保留同时返回的证据和其他卡片的编辑。
+   * @param {number} id 图鉴 ID。
+   * @param {boolean} value 收集决定。
+   * @returns {Promise<void>} 写入成功或回滚本卡。
+   */
+  setCollected = async (id: number, value: boolean) => {
+    if (!this.state.project || this.state.pendingIds.has(id)) return
+    const previous = this.state.overrides[id]
+    this.publish({ overrides: { ...this.state.overrides, [id]: value }, error: '', pendingIds: new Set([...this.state.pendingIds, id]) })
+    try { this.accept(await db.setCollected(this.id, id, value)) }
+    catch (error) {
+      const overrides = { ...this.state.overrides }
+      if (previous === undefined) delete overrides[id]
+      else overrides[id] = previous
+      this.publish({ overrides, error: '收集状态保存失败。' + String(error) })
+    } finally {
+      const pendingIds = new Set(this.state.pendingIds)
+      pendingIds.delete(id)
+      this.publish({ pendingIds })
+    }
+  }
+
+  /** 保存新加入素材使用的参数，已有素材维持独立快照。
+   * @param {TaskSettings} values 用户输入。
+   * @returns {boolean} 是否通过校验并保存。
+   */
+  configure = (values: TaskSettings) => {
+    try { saveSettings(values); this.publish({ settings: values, error: '' }); return true }
+    catch (error) { this.publish({ error: String(error) }); return false }
+  }
+
+  /** 批量添加原件；单份文件出错时继续保存其余文件。
+   * @param {File[]} files 视频和截图的选择结果。
+   * @returns {Promise<boolean>} 批次是否完成入队。
+   */
+  addFiles = async (files: File[]) => {
+    if (!files.length || !this.state.project) return false
+    const settings = { ...this.state.settings }
+    const signal = this.controller.signal
+    return this.perform('正在添加素材', async () => {
+      const errors: string[] = []
+      for (const file of files) {
+        if (signal.aborted) return
+        const image = file.type.startsWith('image/') || (!file.type.startsWith('video/') && /\.(?:png|jpe?g|webp|avif|gif|bmp|heic|heif)$/i.test(file.name))
+        const kind = image ? 'image' : 'video'
+        try {
+          const meta = await inspect(file, kind, signal)
+          if (signal.aborted) return
+          const asset = await db.addAsset(this.id, file, kind, meta, settings, modelVersion)
+          this.publish({ assets: [...this.state.assets, { ...asset, frames: [], original: file }] })
+        } catch (reason) { errors.push(file.name + '：' + String(reason)) }
+      }
+      if (signal.aborted) return
+      this.accept(await db.getProjectSummary(this.id))
+      void this.start()
+      if (errors.length) throw new Error(errors.join('\n'))
+    })
+  }
+
+  /** 将预览快照缩放至画布，同时更新对应的帧号和素材时间。
+   * @param {DecodedFrame} source 当前解码帧。
+   * @param {db.LoadedAsset} asset 来源素材。
+   * @returns {void} 完成当前快照的绘制。
+   */
+  private draw(source: DecodedFrame, asset: db.LoadedAsset) {
+    const canvas = this.canvas.current
+    const stamp = this.stamp.current
+    if (!canvas || !stamp) return
+    const scale = Math.min(1, 480 / Math.max(source.frame.displayWidth, source.frame.displayHeight))
+    const width = Math.max(1, Math.round(source.frame.displayWidth * scale))
+    const height = Math.max(1, Math.round(source.frame.displayHeight * scale))
+    if (canvas.width !== width) canvas.width = width
+    if (canvas.height !== height) canvas.height = height
+    canvas.getContext('2d')?.drawImage(source.frame, 0, 0, width, height)
+    stamp.textContent = asset.kind === 'image' ? '截图' : '第 ' + source.index + ' 帧 · ' + (source.timestampUs / 1e6).toFixed(3) + ' 秒'
+  }
+
+  /** 处理一份素材，按批独立落盘，并在完成、停止或失败时提交剩余证据。
+   * @param {db.LoadedAsset} asset 已入库并具备原件的素材。
+   * @returns {Promise<void>} 该素材的收尾结束。
+   */
+  private async recognize(asset: db.LoadedAsset) {
+    const lease = crypto.randomUUID()
+    this.publish({ activeId: asset.id, progress: undefined })
+    this.accept(await db.saveAssetProgress(this.id, asset.id, 'running', 0, [], undefined, true, lease))
+    let latest: DecodedFrame | undefined
+    let lastDraw = -Infinity
+    let previewTimer: number | undefined
+    let animation: number | undefined
+    /** 在浏览器准备绘制时只取最新一帧，队列里至多保留一个预览句柄。
+     * @returns {void} 当前快照用完即释放。
+     */
+    const paint = () => {
+      animation = undefined
+      if (!latest) return
+      try {
+        this.draw(latest, asset)
+        lastDraw = performance.now()
+      } finally { latest.frame.close(); latest = undefined }
+    }
+    /** 取消待绘制的预览，并归还尚未绘制的句柄。
+     * @returns {void} 后续素材不会显示这份素材的帧。
+     */
+    const clearPreview = () => {
+      window.clearTimeout(previewTimer)
+      if (animation !== undefined) cancelAnimationFrame(animation)
+      previewTimer = animation = undefined
+      latest?.frame.close()
+      latest = undefined
+    }
+    const signal = this.controller.signal
+    signal.addEventListener('abort', clearPreview, { once: true })
+    let dirty = false
+    let saved = 0
+    let pending: Promise<void> | undefined
+    let failedSave = ''
+    // 在其他设备导入的并发数可能高于本机上限。
+    const settings = { ...asset.settings, workers: Math.min(asset.settings.workers, maxWorkers()) }
+    const task = new RecognitionTask(asset.id, asset.original!, this.state.catalog, settings, (progress, frame) => {
+      if (frame) dirty = this.index.add(asset.id, frame, asset.settings) || dirty
+      else if (progress.status !== this.state.progress?.status || progress.recovery !== this.state.progress?.recovery) {
+        if (progress.status === 'pausing' || progress.status === 'paused' || progress.status === 'stopping') clearPreview()
+        this.publish({ progress })
+      }
+    }, frame => {
+      if (signal.aborted || document.hidden) return
+      latest?.frame.close()
+      latest = { ...frame, frame: frame.frame.clone() }
+      if (previewTimer !== undefined || animation !== undefined) return
+      const delay = Math.max(0, Math.ceil(200 - (performance.now() - lastDraw)))
+      previewTimer = window.setTimeout(() => {
+        previewTimer = undefined
+        animation = requestAnimationFrame(paint)
+      }, delay)
+    }, asset.kind)
+    this.engine = task
+    this.updateAsset(asset.id, { status: 'running', automaticIds: undefined, frames: task.frames, frameCount: 0, error: undefined })
+    /** 在 UI 节拍发布摘要。仅访问本次返回的帧。
+     * @returns {void} 更新队列状态及新增证据。
+     */
+    const refresh = () => {
+      this.publish(dirty ? { progress: task.progress, results: this.index.snapshot() } : { progress: task.progress })
+      dirty = false
+    }
+    if (this.canvas.current) this.canvas.current.width = 0
+    if (this.stamp.current) this.stamp.current.textContent = '等待首帧'
+    let lastSave = performance.now()
     const timer = window.setInterval(() => {
-      if (engine.current !== current) return
-      setProgress(current.progress)
-      setPublishedFrames(current.frames.length)
-    }, 450)
+      refresh()
+      const elapsed = performance.now() - lastSave
+      if (pending || failedSave || task.frames.length === saved || (task.frames.length - saved < 24 && elapsed < 3000)) return
+      const batch = task.frames.slice(saved)
+      pending = db.saveAssetProgress(this.id, asset.id, 'running', task.progress.elapsedMs, batch, undefined, false, lease)
+        .then(summary => { saved += batch.length; lastSave = performance.now(); this.accept(summary) })
+        .catch(error => { failedSave = String(error); task.stop() })
+        .finally(() => { pending = undefined })
+    }, 350)
     try {
-      const finished: TaskProgress = await current.run().catch(reason => ({ ...current.progress, status: 'error', error: String(reason) }))
-      if (engine.current !== current) return
-      const status = finished.status === 'finished' ? 'finished' : finished.status === 'stopped' ? 'stopped' : 'error'
-      const completed: HistoryTask = { id: current.id, createdAt, status, catalogSha: catalog.sha, modelVersion,
-        elapsedMs: finished.elapsedMs, videoMeta: session.meta, settings: snapshot,
-        thresholds: { high: snapshot.high, low: snapshot.low }, edits: {}, frames: current.frames }
-      const source = { ...session, task: completed }
-      engine.current = null
-      setSession(source)
-      setProgress(finished)
-      setPublishedFrames(current.frames.length)
-      if (finished.error) setError(finished.error)
-      if (status === 'finished') await persist(source).catch(() => { /* 保留内存结果和草稿供重试。 */ })
+      if (this.stopQueue || this.controller.signal.aborted) task.stop()
+      const final = await task.run()
+      window.clearInterval(timer)
+      await pending
+      refresh()
+      const status = failedSave ? 'error' : final.status === 'finished' ? 'finished' : final.status === 'stopped' ? 'stopped' : 'error'
+      const error = failedSave || final.error
+      this.updateAsset(asset.id, { status, elapsedMs: final.elapsedMs, error, frameCount: task.frames.length })
+      /** 提交尚未确认成功的剩余证据，重复提交同一帧由数据库去重。
+       * @returns {Promise<void>} 数据库与当前素材结果一致。
+       */
+      const finish = async () => {
+        this.accept(await db.saveAssetProgress(this.id, asset.id, status, final.elapsedMs, task.frames.slice(saved), error, false, lease))
+      }
+      try { await finish() }
+      catch (reason) {
+        this.pendingSaves.set(asset.id, finish)
+        this.publish({ unsavedIds: new Set(this.pendingSaves.keys()), backedUpUnsaved: false })
+        throw new Error('保存素材结果失败，可重试保存或导出项目备份。' + String(reason))
+      }
     } finally {
       window.clearInterval(timer)
-      if (engine.current === current) engine.current = null
       clearPreview()
+      signal.removeEventListener('abort', clearPreview)
+      this.engine = undefined
     }
   }
 
-  /** 应用新任务全局设置，或为现有结果建立新的分类阈值草稿。
-   * @param {TaskSettings} values 已通过弹窗校验的设置。
-   * @returns {boolean} 是否已应用，可以关闭弹窗。
+  /** 依次处理有原件的排队素材，单份 OCR 失败仍可处理下一份。
+   * @returns {Promise<void>} 队列已完成或用户停止。
    */
-  function configure(values: TaskSettings): boolean {
-    if (locked) return false
+  start = async () => {
+    if (this.state.running || this.controller.signal.aborted || this.pendingSaves.size) return
+    this.stopQueue = false
+    this.publish({ running: true })
     try {
-      if (task) {
-        if (thresholds.high !== values.high || thresholds.low !== values.low) liveIndex.current = null
-        changeDraft({ edits: currentDraft.current?.edits ?? task.edits, thresholds: { high: values.high, low: values.low } })
+      while (!this.stopQueue && !this.controller.signal.aborted) {
+        const next = this.state.assets.find(asset => asset.status === 'queued' && asset.original)
+        if (!next) break
+        await this.recognize(next)
       }
-      else { saveSettings(values); setDefaults(values) }
-      setError('')
-      return true
-    } catch (reason) { setError(String(reason)); return false }
+    } catch (error) { this.publish({ error: String(error) }) }
+    finally { this.publish({ activeId: undefined, progress: undefined, running: false }) }
   }
 
-  /** 将详情中的修改应用于合并条目的全部原始来源。
-   * @param {string[]} keys 参与当前卡片的证据来源键。
-   * @param {number | null} itemId 用户确认的图鉴 ID 或排除结果。
-   * @param {boolean} lit 最终点亮状态。
-   * @returns {void} 仅更新页面草稿。
+  /** 暂停当前素材，等待在途帧。
+   * @returns {void} 调度器负责释放状态。
    */
-  function edit(keys: string[], itemId: number | null, lit: boolean): void {
-    if (!canEdit) return
-    const previous = currentDraft.current
-    changeDraft({ edits: applyEdit(previous?.edits ?? task?.edits ?? {}, keys, itemId, lit),
-      thresholds: previous?.thresholds ?? { high: thresholds.high, low: thresholds.low } })
-  }
-
-  /** 使用当前草稿生成可下载的数据。
-   * @param {boolean} full 是否导出含原始证据的完整备份。
-   * @returns {Promise<void>} 下载已发起或页面显示导出错误。
+  pause = () => this.engine?.pause()
+  /** 从本次暂停的帧继续。
+   * @returns {void} 无活动任务时直接返回。
    */
-  async function writeExport(full: boolean): Promise<void> {
-    if (locked || !task) return
-    setBusy('正在生成导出文件')
-    setError('')
-    try {
-      let blob: Blob
-      if (!full) blob = new Blob([JSON.stringify(exportLit(cards, activeCatalog), null, 2)], { type: 'application/json' })
-      else if (session?.summary) {
-        try { blob = await exportSavedBackup(task.id, edits ?? {}, thresholds) }
-        catch { blob = await exportBackup({ ...task, edits: edits ?? {}, thresholds }, activeCatalog) }
-      } else blob = await exportBackup({ ...task, edits: edits ?? {}, thresholds }, activeCatalog)
-      const prefix = task.videoMeta.name.replace(/\.[^.]+$/, '') || '图鉴'
-      download(blob, prefix + (full ? '-完整备份.json' : '-点亮图鉴.json'))
-    } catch (reason) { setError(String(reason)) }
-    finally { setBusy('') }
-  }
+  resume = () => this.engine?.resume()
+  /** 停止本素材并挂起尚未执行的队列。
+   * @returns {void} 识别返回前仍显示收尾状态。
+   */
+  stop = () => { this.stopQueue = true; this.engine?.stop() }
 
-  return { session, task, activeCatalog, cards, dirty, settings, thresholds, progress, busy, error, locked, running, canEdit, engine, previewCanvas, previewStamp,
-    start, configure, choose, edit, writeExport, retry: () => setLoadAttempt(n => n + 1),
-    save: () => session && persist(session, draft).catch(() => { /* persist 已展示错误，保留草稿。 */ }) }
+  /** 重试写入上次失败的尾帧及终态。
+   * @param {string} id 素材 ID。
+   * @returns {Promise<boolean>} 是否完成持久化。
+   */
+  retrySave = (id: string) => this.perform('正在保存识别结果', async () => {
+    await this.pendingSaves.get(id)?.()
+    this.pendingSaves.delete(id)
+    this.publish({ unsavedIds: new Set(this.pendingSaves.keys()) })
+  })
+
+  /** 重新识别异常或中断的素材，仅替换该素材的证据。
+   * @param {string} id 素材 ID。
+   * @returns {Promise<boolean>} 是否已重新入队。
+   */
+  retryAsset = (id: string) => this.perform('正在重新排队', async () => {
+    const asset = this.state.assets.find(item => item.id === id)
+    if (!asset?.original || this.state.running || this.pendingSaves.has(id)) throw new Error('请等待当前队列和保存完成后重试')
+    this.accept(await db.resetAsset(this.id, id))
+    this.updateAsset(id, { automaticIds: undefined, evidenceCleared: undefined, frames: [], frameCount: 0, status: 'queued', error: undefined, elapsedMs: 0 })
+    this.rebuild(this.state.catalog, this.state.assets)
+    void this.start()
+  })
+
+  /** 将导入备份缺少的原件重新关联到指定素材。
+   * @param {string} id 素材 ID。
+   * @param {File} file 本地选择的对应视频或截图。
+   * @returns {Promise<boolean>} 是否通过内容校验。
+   */
+  relink = (id: string, file: File) => this.perform('正在关联原件', async () => {
+    this.accept(await db.relinkAsset(this.id, id, file))
+    this.updateAsset(id, { original: file })
+  })
+
+  /** 下载项目备份或由六类图鉴组成的收集清单。
+   * @param {boolean} full 是否导出所有素材的证据和项目记录。
+   * @returns {Promise<boolean>} 是否发起下载。
+   */
+  writeExport = (full: boolean) => this.perform('正在导出', async () => {
+    if (this.state.running || this.state.pendingIds.size) throw new Error('请等待识别和收集状态保存后导出')
+    const { project, catalog } = this.state
+    if (!project) throw new Error('项目尚未打开')
+    const pending = this.state.assets.filter(asset => this.pendingSaves.has(asset.id))
+    let blob: Blob
+    if (full) {
+      blob = await db.exportProject(this.id, pending.map(asset => ({ ...asset, original: undefined })))
+    } else if (pending.length) {
+      const entries = catalog.items.map(item => ({ itemId: item.id, lit: this.isCollected(item.id) }))
+      blob = new Blob([JSON.stringify(exportLit(entries, catalog))], { type: 'application/json' })
+    } else blob = await db.exportCollected(this.id)
+    download(blob, project.name + (full ? '-项目备份.json' : '-收集图鉴.json'))
+    if (full && pending.length) this.publish({ backedUpUnsaved: true })
+  })
+}
+
+/** 在路由生命周期内订阅一个项目。
+ * @param {{id:string,catalog:Catalog}} props 项目 ID 和初始化的公开词库。
+ * @returns {object} 项目视图、预览和队列控制。
+ */
+export function useRecognitionSession({ id, catalog }: { id: string; catalog: Catalog }) {
+  const previewCanvas = useRef<HTMLCanvasElement>(null)
+  const previewStamp = useRef<HTMLSpanElement>(null)
+  const session = useMemo(() => new ProjectSession(id, catalog, previewCanvas, previewStamp), [id, catalog])
+  const state = useSyncExternalStore(session.subscribe, session.snapshot)
+  useEffect(session.mount, [session])
+  return { ...state, previewCanvas, previewStamp, rename: session.rename, isCollected: session.isCollected, setCollected: session.setCollected,
+    addFiles: session.addFiles, start: session.start, stop: session.stop, pause: session.pause, resume: session.resume, relink: session.relink,
+    configure: session.configure, retryAsset: session.retryAsset, retryLoad: session.retryLoad, retrySave: session.retrySave, writeExport: session.writeExport }
 }

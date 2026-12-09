@@ -46,7 +46,7 @@ function framePath(index) {
   return resolve(frameDir, String(index).padStart(6, '0') + '.json')
 }
 
-/** 使用产品解码器取原片每张显示帧的准确微秒时间戳，供历史回看。
+/** 使用产品解码器取原片每张显示帧的准确微秒时间戳，供项目回看。
  * @returns {Promise<number[]>} 按源帧索引排列的时间戳。
  */
 async function sourceTimestamps() {

@@ -1,4 +1,4 @@
-/** 对生产构建执行三帧录屏的识别、编辑、备份与原片重新关联验收。 */
+/** 对正式构建执行跨视频与截图的项目识别、人工覆盖、备份恢复及主题验收。 */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -13,6 +13,8 @@ const clip = join(folder, 'planet-ui-three.mp4')
 execFileSync(process.env.FFMPEG_PATH || 'ffmpeg', ['-v', 'error', '-ss', '62.33', '-i',
   'input/PixPin_2026-12-08_16-49-03.mp4', '-an', '-frames:v', '3', '-c:v', 'libx264',
   '-preset', 'fast', '-crf', '14', '-movflags', '+faststart', clip])
+const shot = join(folder, '同一菜肴截图.png')
+execFileSync(process.env.FFMPEG_PATH || 'ffmpeg', ['-v', 'error', '-i', clip, '-frames:v', '1', '-threads', '1', shot])
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--disable-gpu'] })
 const page = await browser.newPage({ colorScheme: 'light', viewport: { width: 390, height: 844 }, locale: 'zh-CN', acceptDownloads: true })
@@ -43,7 +45,9 @@ try {
     }
   })
   await page.goto(server.resolvedUrls.local[0])
-  await button('选择视频').waitFor({ timeout: 65000 })
+  await page.getByRole('heading', { name: '初始项目', exact: true }).waitFor({ timeout: 65000 })
+  await button('我的项目').click()
+  await button('新建项目').waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   const theme = page.getByRole('button', { name: /外观模式，当前/ })
   const shell = page.locator('.theme-switch')
@@ -68,7 +72,7 @@ try {
   await page.keyboard.press('Escape')
   await page.mouse.move(0, 0)
   await page.reload()
-  await button('选择视频').waitFor({ timeout: 65000 })
+  await button('新建项目').waitFor({ timeout: 65000 })
   assert(await page.locator('html.dark[data-theme-mode="dark"]').count())
   await page.keyboard.press('Tab')
   await theme.focus()
@@ -87,123 +91,134 @@ try {
   assert.equal(await theme.getAttribute('aria-label'), '外观模式，当前浅色，跟随系统')
   await theme.hover()
   assert.equal(await options.getByRole('tab', { name: '自动' }).getAttribute('aria-selected'), 'true')
-  await button('识别设置').click()
-  await page.getByRole('spinbutton', { name: '并行 Worker 数' }).fill('1')
-  await button('应用设置').click()
-  await page.getByLabel('选择录屏文件').setInputFiles(clip)
-  await button('开始识别').click()
-  await page.waitForFunction(() => typeof window.releaseRecognition === 'function', null, { timeout: 90000 })
-  await page.getByLabel('实时识别画面').waitFor()
-  assert(await page.getByText(/第 \d+ 帧 · 视频/).count())
-  await page.getByRole('textbox', { name: '搜索图鉴名称' }).fill('蒸海鲜')
-  await page.getByRole('button', { name: /蒸海鲜/ }).click()
-  const liveDialog = page.getByRole('dialog', { name: /识别详情/ })
-  const activeLit = liveDialog.getByRole('checkbox', { name: '最终点亮' })
-  assert(await activeLit.isChecked())
-  await activeLit.uncheck()
-  await liveDialog.getByRole('button', { name: '应用修改' }).click()
-  await button('暂停识别').click()
-  await page.evaluate(() => window.releaseRecognition())
-  await button('继续识别').waitFor()
-  await button('继续识别').click()
-  await button('保存修改').waitFor({ timeout: 120000 })
-  await page.getByText('有未保存的修改', { exact: true }).waitFor()
-  await button('保存修改').click()
-  await page.getByText('已保存至历史记录', { exact: true }).waitFor()
+  // 只对本浏览器限制并行度，运行实际的单帧推理和三帧视频任务。
+  await page.evaluate(() => localStorage.setItem('planet:recognition:settings', JSON.stringify({ high: .65, low: .5, workers: 1 })))
+  await button('新建项目').click()
+  await button('重命名项目').waitFor()
   const originalUrl = page.url()
-  assert.match(originalUrl, /\/recognition\/.+/)
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.match(originalUrl, /\/projects\/[^/]+$/)
+  const articles = page.locator('article[data-item-id]')
+  await page.waitForFunction(() => document.querySelectorAll('article[data-item-id]').length === 269)
+  const rename = page.getByRole('dialog')
+  await button('重命名项目').click()
+  await rename.getByRole('textbox').fill('海岛收集')
+  await rename.getByRole('button', { name: '确定' }).click()
+  await page.getByRole('heading', { name: '海岛收集', exact: true }).waitFor()
 
-  // 使用游戏中已知的彩色和灰色条目检验真实导出。
-  const exportEvent = page.waitForEvent('download')
-  await button('导出点亮图鉴').click()
-  const exported = await exportEvent
-  const items = JSON.parse(await readFile(await exported.path(), 'utf8')).items
-  assert(!items.some(item => item.id === 2010028))
-  assert(!items.some(item => item.id === 2010031))
+  const tab = name => page.getByRole('tab', { name, exact: true })
+  const card = id => page.locator('article[data-item-id="' + id + '"]')
+  const search = page.getByLabel('搜索图鉴名称')
+  // 小类选择与搜索、状态分别生效，空结果也可直接切换小类。
+  const subtabs = page.getByRole('tablist', { name: '图鉴小分类' })
+  const allSubs = subtabs.getByRole('tab', { name: '全部', exact: true })
+  assert.equal(await allSubs.getAttribute('aria-selected'), 'true')
+  await subtabs.getByRole('tab', { name: '昆虫' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-subcategory]').length === 1 && document.querySelector('[data-subcategory="昆虫"]'))
+  await search.fill('独角仙')
+  await page.waitForFunction(() => document.querySelectorAll('article[data-item-id]').length === 1)
+  await tab('已识别').click()
+  await page.getByText('没有符合条件的图鉴').waitFor()
+  assert.equal(await subtabs.getByRole('tab', { name: '昆虫' }).getAttribute('aria-selected'), 'true')
+  await search.fill('')
+  await tab('家具').click()
+  assert.equal(await allSubs.getAttribute('aria-selected'), 'true')
+  await search.fill('1101')
+  await card(1101).getByRole('button', { name: '收集', exact: true }).click()
+  await card(1101).getByRole('button', { name: '取消收集' }).waitFor()
+  assert.equal(await card(1101).getByRole('button', { name: '结果' }).count(), 0)
+  await tab('已收集').click()
+  assert.equal(await articles.count(), 1)
+  await search.fill('')
+  await tab('菜肴').click()
+  await search.fill('2010028')
 
-  assert.equal(await page.getByRole('tab', { name: '图鉴分析' }).count(), 0)
-  await page.getByRole('textbox', { name: '搜索图鉴名称' }).fill('鲜风龙虾锅')
-  await page.getByRole('button', { name: /鲜风龙虾锅/ }).click()
-  await page.getByRole('dialog').waitFor()
-  await page.waitForFunction(() => {
-    const canvas = document.querySelector('canvas')
-    return canvas?.width === 1152 && canvas.height === 648
-  })
-  // 对话框里的筛选必须能被键盘及读屏访问，并可按 ID 重新关联同一图鉴。
-  const dialog = page.getByRole('dialog', { name: /识别详情/ })
-  await dialog.getByRole('button', { name: /大分类/ }).click()
-  await page.getByRole('option', { name: '全部分类', exact: true }).click()
-  await page.getByRole('listbox', { name: '大分类' }).waitFor({ state: 'detached' })
-  const association = dialog.getByRole('combobox', { name: '对应图鉴' })
-  await association.click()
-  await association.fill('2010031')
-  await page.getByRole('option', { name: /鲜风龙虾锅/ }).waitFor()
-  await association.press('ArrowDown')
-  await association.press('Enter')
-  assert.match(await association.inputValue(), /鲜风龙虾锅/)
-  await dialog.getByRole('checkbox', { name: '最终点亮' }).check()
-  assert(await dialog.getByRole('checkbox', { name: '最终点亮' }).isChecked())
-  await button('应用修改').click()
-  await button('识别历史').click()
-  await page.getByRole('dialog', { name: '保存修改后离开？' }).waitFor()
-  await button('保存并离开').click()
-  await page.getByRole('heading', { name: '识别历史' }).waitFor()
-  await page.getByRole('button', { name: /planet-ui-three\.mp4/ }).first().click()
-  await page.getByText('已保存至历史记录', { exact: true }).waitFor()
-  assert.equal(page.url(), originalUrl)
+  const input = page.getByLabel('选择视频或截图')
+  // 两种不同素材加入同一队列，第一张截图应先产生真实彩色证据。
+  await input.setInputFiles([shot, clip])
+  await page.waitForFunction(() => document.querySelector('[aria-label="实时识别画面"]') ||
+    Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('开始队列') && !b.disabled))
+  const start = page.getByRole('button', { name: /开始队列/ })
+  if (await start.isVisible()) await start.click()
+  await page.waitForFunction(() => typeof window.releaseRecognition === 'function', null, { timeout: 150000 })
+  await card(2010028).getByRole('button', { name: '取消收集' }).click()
+  await card(2010028).getByRole('button', { name: '收集', exact: true }).waitFor()
+  await page.evaluate(() => window.releaseRecognition())
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('导出项目备份') && !b.disabled))
 
-  // 备份恢复到新的历史 ID，再将同一原视频关联回来。
-  await page.setViewportSize({ width: 1280, height: 900 })
-  const backupEvent = page.waitForEvent('download')
-  await button('导出完整备份').click()
-  const backup = await backupEvent
-  const bytes = await readFile(await backup.path())
-  const { task } = JSON.parse(bytes)
-  assert.equal(task.frames.length, 3)
-  assert.equal(task.edits['id:2010031'].lit, true)
-  assert.equal(task.edits['id:2010028'].lit, false)
-  await page.getByLabel('选择备份文件').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: bytes })
-  await button('关联原视频').waitFor()
+  /** 从正式界面取得已写入本地的 JSON 下载。
+   * @param {string} name 用户操作按钮。
+   * @returns {Promise<Buffer>} JSON 文件字节。
+   */
+  async function download(name) {
+    const event = page.waitForEvent('download')
+    await button(name).click()
+    return readFile(await (await event).path())
+  }
+  let backup
+  for (let n = 0; n < 30; n++) {
+    backup = JSON.parse(await download('导出项目备份'))
+    if (backup.assets.length === 2 && backup.assets.every(a => a.status === 'finished')) break
+    await page.waitForTimeout(450)
+  }
+  assert.equal(backup.project.name, '海岛收集')
+  assert.equal(backup.project.overrides['2010028'], false)
+  assert.equal(backup.project.overrides['1101'], true)
+  assert.equal(backup.catalog.items.length, 2283)
+  assert.deepEqual(backup.assets.map(a => [a.kind, a.frames.length, a.status]).sort(), [['image', 1, 'finished'], ['video', 3, 'finished']])
+  assert(backup.assets.every(a => a.frames.every(f => f.lines.some(l => l.candidateIds.includes(2010028)))))
+  const lit = JSON.parse(await download('导出收集清单')).items
+  assert(lit.some(i => i.id === 1101) && !lit.some(i => i.id === 2010028))
+  await card(2010028).getByRole('button', { name: '结果' }).click()
+  const evidence = page.getByRole('dialog')
+  const nextResult = evidence.getByRole('button', { name: '下一张结果' })
+  const previousResult = evidence.getByRole('button', { name: '上一张结果' })
+  assert(await previousResult.isDisabled())
+  const sourceNames = new Set()
+  const persistentCanvas = await evidence.locator('canvas').elementHandle()
+  do {
+    await evidence.locator('figure[aria-busy="false"]').waitFor()
+    assert(await persistentCanvas.evaluate(node => node.isConnected))
+    await evidence.locator('canvas').waitFor()
+    assert.equal(await evidence.locator('figure').count(), 1)
+    sourceNames.add(await evidence.locator('figcaption strong').innerText())
+    if (await nextResult.isDisabled()) break
+    await nextResult.click()
+  } while (true)
+  assert.deepEqual([...sourceNames].sort(), ['planet-ui-three.mp4', '同一菜肴截图.png'])
+  assert.equal(await evidence.getByRole('checkbox').count(), 0)
+  await page.keyboard.press('Escape')
+
+  await page.reload()
+  await page.getByRole('heading', { name: '海岛收集' }).waitFor({ timeout: 65000 })
+  await tab('菜肴').click()
+  await search.fill('2010028')
+  await card(2010028).getByRole('button', { name: '收集', exact: true }).waitFor()
+  await page.goto(server.resolvedUrls.local[0] + 'projects')
+  await page.getByRole('button', { name: /海岛收集/ }).first().waitFor({ timeout: 65000 })
+  await page.getByLabel('选择项目备份').setInputFiles({ name: '项目备份.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) })
+  await page.getByRole('heading', { name: '海岛收集', exact: true }).waitFor({ timeout: 65000 })
   assert.notEqual(page.url(), originalUrl)
-  await page.getByLabel('选择要关联的原视频').setInputFiles(clip)
-  await button('关联原视频').waitFor({ state: 'detached' })
+  await tab('菜肴').click()
+  await search.fill('2010028')
+  await card(2010028).getByRole('button', { name: '结果' }).waitFor()
+  const imageRow = page.getByRole('list', { name: '项目素材' }).getByRole('listitem').filter({ hasText: '同一菜肴截图.png' })
+  const chooser = page.waitForEvent('filechooser')
+  await imageRow.getByRole('button', { name: '关联原素材' }).click()
+  await (await chooser).setFiles(shot)
+  await imageRow.getByRole('button', { name: '关联原素材' }).waitFor({ state: 'detached' })
+  await card(2010028).getByRole('button', { name: '结果' }).click()
+  do {
+    await evidence.locator('figure[aria-busy="false"]').waitFor()
+    const source = await evidence.locator('figcaption strong').innerText()
+    if (source === '同一菜肴截图.png') await evidence.locator('canvas').waitFor()
+    else await evidence.getByText('关联原素材后可查看此画面。').waitFor()
+    if (await nextResult.isDisabled()) break
+    await nextResult.click()
+  } while (true)
+  await page.keyboard.press('Escape')
   for (const width of [320, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 })
-    await button('导出点亮图鉴').waitFor()
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '结果页面横向溢出，宽度 ' + width)
-  }
-
-  // 可选的整段历史样本验证大列表、默认最高分证据与原有点亮数据。
-  if (process.env.FULL_BACKUP_PATH) {
-    const archive = JSON.parse(await readFile(process.env.FULL_BACKUP_PATH, 'utf8'))
-    await page.getByLabel('选择备份文件').setInputFiles(process.env.FULL_BACKUP_PATH)
-    await button('关联原视频').waitFor()
-    const list = page.getByRole('list', { name: '识别结果列表' })
-    const mounted = await list.getByRole('listitem').count()
-    assert(mounted > 0 && mounted < 50)
-    assert(await list.evaluate(el => {
-      for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
-        if (/scroll|auto/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1) return false
-      }
-      window.scrollTo(0, document.documentElement.scrollHeight / 2)
-      return window.scrollY > 0
-    }))
-    const search = page.getByRole('textbox', { name: '搜索图鉴名称' })
-    await search.fill('鲜风龙虾锅')
-    await page.getByRole('button', { name: /鲜风龙虾锅/ }).click()
-    const strongest = Math.max(...archive.task.frames.flatMap(frame => frame.lines.filter(line => line.match !== 'ignored'
-      && line.candidateIds.length === 1 && line.candidateIds[0] === 2010031).map(line => line.confidence)))
-    assert.equal(await page.getByRole('dialog').locator('dt', { hasText: '文字置信度' }).evaluate(node => node.nextElementSibling.textContent),
-      (strongest * 100).toFixed(1) + '%')
-    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
-    const download = page.waitForEvent('download')
-    await button('导出点亮图鉴').click()
-    const fullLit = JSON.parse(await readFile(await (await download).path(), 'utf8')).items
-    const counts = {}
-    for (const item of fullLit) counts[item.category] = (counts[item.category] ?? 0) + 1
-    assert.deepEqual(counts, { '植物': 31, '杂物': 13, '生物': 93, '菜肴': 34 })
-    console.log('1838 帧历史备份通过页面虚拟滚动、证据首选和四类导出回归。')
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '项目页横向溢出：' + width)
   }
 
   // 独立页面模拟浏览器缺少逐帧解码能力及资源版本更新，检查用户能看到的处理方式。
@@ -230,12 +245,12 @@ try {
   await plain.close()
   const updated = await browser.newPage()
   await updated.route('**/version.json', route => route.fulfill({ json: { build: 'new-release' } }), { times: 1 })
-  await updated.goto(server.resolvedUrls.local[0] + 'history')
+  await updated.goto(server.resolvedUrls.local[0] + 'projects')
   await updated.getByRole('button', { name: '重新加载' }).click()
-  await updated.getByRole('heading', { name: '识别历史' }).waitFor({ timeout: 65000 })
-  assert.equal(new URL(updated.url()).pathname, '/history')
+  await updated.getByRole('heading', { name: '我的项目' }).waitFor({ timeout: 65000 })
+  assert.equal(new URL(updated.url()).pathname, '/projects')
   await updated.close()
-  // 对正式构建的初始化和历史 Worker 丢弃响应，并将测试页的等待期限压缩。
+  // 对正式构建的初始化和项目存储 Worker 丢弃响应，并将测试页的等待期限压缩。
   const stalled = await browser.newPage()
   await stalled.addInitScript(() => {
     const original = window.Worker
@@ -254,18 +269,18 @@ try {
     window.setTimeout = (fn, ms, ...args) => schedule(fn, (window.stalledInit && !window.retryInit && ms === 120000) ||
       (!window.restoreData && ms === 300000) ? 200 : ms, ...args)
   })
-  await stalled.goto(server.resolvedUrls.local[0] + 'history')
+  await stalled.goto(server.resolvedUrls.local[0] + 'projects')
   await stalled.getByText(/模型准备长时间没有响应/).waitFor()
   await stalled.evaluate(() => { window.retryInit = true })
   await stalled.getByRole('button', { name: '重新检查' }).click()
   await stalled.getByText(/本地数据线程长时间没有响应/).waitFor({ timeout: 65000 })
   await stalled.evaluate(() => { window.restoreData = true })
   await stalled.getByRole('button', { name: '重试', exact: true }).click()
-  await stalled.getByText('暂无识别任务').waitFor()
+  await stalled.getByText('暂无项目').waitFor()
   await stalled.close()
-  console.log('正式构建通过录屏识别与校对、历史与备份往返、原片关联、响应式布局、浏览器更换提示和版本更新验收。')
+  console.log('通过按大分类展示图鉴、项目改名与即时收集、截图及三帧视频 OCR、跨来源保留人工决定、原帧查看、项目备份、响应式布局与兼容提示验收。')
 } catch (error) {
-  console.error(await page.locator('body').innerText().catch(() => ''))
+  console.error((await page.locator('body').innerText().catch(() => '')).slice(0, 2200))
   throw error
 } finally {
   await browser.close()

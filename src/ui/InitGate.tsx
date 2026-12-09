@@ -2,6 +2,7 @@
 import { Alert, Button, Card, CardBody, Progress } from '@heroui/react'
 import { MonitorCheck } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { homeProjectId } from '../projects'
 import type { Catalog } from '../catalog'
 import { BrowserCompatibilityError, initializeApp, needsReload } from '../initialization'
 
@@ -25,7 +26,7 @@ export function InitGate({ children }: GateProps) {
     const controller = new AbortController()
     let active = true
     const path = location.pathname
-    const destination = /^\/(?:history|recognition(?:\/[^/]+)?)\/?$/.test(path) ? path : history.state?.planetTarget || '/recognition'
+    const destination = /^\/projects(?:\/[^/]+)?\/?$/.test(path) ? path : (path === '/init' && history.state?.planetTarget) || '/'
     const position = history.state?.planetIndex ?? 0
     history.replaceState({ planetTarget: destination, planetIndex: position }, '', '/init')
     setError(undefined)
@@ -37,8 +38,10 @@ export function InitGate({ children }: GateProps) {
         return
       }
       const loaded = await initializeApp(step => { if (active) setMessage(step) }, controller.signal)
+      if (!active) return
+      const target = destination === '/' ? '/projects/' + await homeProjectId(loaded.sha) : destination
       if (active) {
-        history.replaceState({ planetIndex: position }, '', destination)
+        history.replaceState({ planetIndex: position }, '', target)
         setCatalog(loaded)
       }
     }
