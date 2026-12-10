@@ -24,8 +24,10 @@ interface PageProps {
   setBlock(reason: string): void
 }
 
-const phases = { initializing: '准备识别', running: '识别中', pausing: '正在暂停', paused: '已暂停',
-  stopping: '正在停止', stopped: '已停止', error: '识别失败', finished: '已完成' }
+const phases = {
+  initializing: '准备识别', running: '识别中', pausing: '正在暂停', paused: '已暂停',
+  stopping: '正在停止', stopped: '已停止', error: '识别失败', finished: '已完成'
+}
 const assetStatus = { ready: '准备就绪', queued: '排队中', running: '识别中', paused: '已暂停', finished: '已完成', stopped: '已停止', error: '失败' }
 
 /** 素材行中的图标操作，名称同时用于悬停提示和读屏。
@@ -57,7 +59,7 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
   const [draftName, setDraftName] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
-  const [stopTarget, setStopTarget] = useState<{ids:string[]; name?:string}>()
+  const [stopTarget, setStopTarget] = useState<{ ids: string[]; name?: string }>()
   const [selected, setSelected] = useState<{ name: string; observations: readonly ProjectObservation[] }>()
   const journalInput = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -86,13 +88,13 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
     }
     return ids
   }, [view.savedAutomatic, results, overrides])
-  const startIds = assets.filter(asset => asset.original && !unsavedIds.has(asset.id) && canControl(asset,'start')).map(asset => asset.id)
-  const pauseIds = assets.filter(asset => canControl(asset,'pause')).map(asset => asset.id)
-  const stopIds = assets.filter(asset => canControl(asset,'stop')).map(asset => asset.id)
+  const startIds = assets.filter(asset => asset.original && !unsavedIds.has(asset.id) && canControl(asset, 'start')).map(asset => asset.id)
+  const pauseIds = assets.filter(asset => canControl(asset, 'pause')).map(asset => asset.id)
+  const stopIds = assets.filter(asset => canControl(asset, 'stop')).map(asset => asset.id)
   const canTransfer = !busy && !running && !pendingIds.size && !unsavedIds.size
   return <main className="workspace">
     <header className="grid min-w-0 gap-1">
-      <div className="flex items-center justify-between gap-2"><Button size="sm" variant="light" className="w-fit min-w-0 justify-start gap-1 px-0 text-default-600" startContent={<ArrowLeft size={15} />}
+      <div className="flex items-center justify-between gap-2"><Button size="sm" variant="flat" startContent={<ArrowLeft size={15} />}
         onPress={() => navigate('/projects')}>我的项目</Button>
         {project && <Button size="sm" variant="flat" startContent={<HardDrive size={15} />} onPress={() => setStorageOpen(true)}>空间管理</Button>}
       </div>
@@ -118,9 +120,9 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
               if (file) void view.previewImport(file)
             }} />
             <Button size="sm" variant="flat" isDisabled={!canTransfer} startContent={<Upload size={14} />}
-              onPress={() => journalInput.current?.click()}>导入</Button>
+              onPress={() => journalInput.current?.click()}>导入数据</Button>
             <Button size="sm" variant="flat" isDisabled={!canTransfer} startContent={<Download size={14} />}
-              onPress={view.writeExport}>导出</Button></div>
+              onPress={view.writeExport}>导出数据</Button></div>
         </div>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-divider pt-3 text-small tabular-nums">
           <strong>项目占用 {formatBytes(project.bytes.total)}</strong>
@@ -148,11 +150,11 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
         {!assets.length && <p className="text-small text-default-600">可一次添加多个视频或截图，也可直接在下方标记收集。</p>}
         {!!assets.length && <div role="group" aria-label="项目任务操作" className="flex flex-wrap gap-2">
           <Button size="sm" variant="flat" color="primary" startContent={<Play size={14} />} isDisabled={!!busy || !startIds.length}
-            onPress={() => view.control('start',startIds)}>全部开始</Button>
+            onPress={() => view.control('start', startIds)}>全部开始</Button>
           <Button size="sm" variant="flat" startContent={<Pause size={14} />} isDisabled={!!busy || !pauseIds.length}
-            onPress={() => view.control('pause',pauseIds)}>全部暂停</Button>
+            onPress={() => view.control('pause', pauseIds)}>全部暂停</Button>
           <Button size="sm" variant="flat" color="danger" startContent={<Square size={14} />} isDisabled={!!busy || !stopIds.length}
-            onPress={() => setStopTarget({ids:stopIds})}>全部停止</Button>
+            onPress={() => setStopTarget({ ids: stopIds })}>全部停止</Button>
         </div>}
         {!!assets.length && <ul className="grid min-w-0 divide-y divide-divider" aria-label="项目素材">
           {assets.map(asset => {
@@ -178,18 +180,18 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
                   isIndeterminate={total == null} value={total ? (progress?.completed ?? 0) / total * 100 : 0} />}
               </div>
               <div className="flex items-center gap-1">
-                {asset.original && !unsavedIds.has(asset.id) && canControl(asset,'start') &&
+                {asset.original && !unsavedIds.has(asset.id) && canControl(asset, 'start') &&
                   <AssetAction label={asset.status === 'paused' ? '继续' : '开始'} icon={Play} color="primary" isDisabled={!!busy || current}
-                    onPress={() => view.control('start',[asset.id])} />}
-                {canControl(asset,'pause') && <AssetAction label="暂停识别" icon={Pause} isDisabled={!!busy}
-                  onPress={() => view.control('pause',[asset.id])} />}
-                {canControl(asset,'stop') && <AssetAction label="停止识别" icon={Square} color="danger" isDisabled={!!busy}
-                  onPress={() => setStopTarget({ids:[asset.id],name:asset.name})} />}
+                    onPress={() => view.control('start', [asset.id])} />}
+                {canControl(asset, 'pause') && <AssetAction label="暂停识别" icon={Pause} isDisabled={!!busy}
+                  onPress={() => view.control('pause', [asset.id])} />}
+                {canControl(asset, 'stop') && <AssetAction label="停止识别" icon={Square} color="danger" isDisabled={!!busy}
+                  onPress={() => setStopTarget({ ids: [asset.id], name: asset.name })} />}
                 {!asset.original && <AssetAction label="关联原素材" icon={Paperclip} isDisabled={!!busy}
                   onPress={() => { linkTarget.current = asset.id; linkInput.current?.click() }} />}
                 {unsavedIds.has(asset.id) ? <AssetAction label="重试保存" icon={Save} isDisabled={!!busy} onPress={() => view.retrySave(asset.id)} />
                   : !!asset.original && (asset.status === 'stopped' || asset.status === 'error' || (asset.status === 'paused' && asset.evidenceCleared)) &&
-                    <AssetAction label="重新识别" icon={RotateCcw} isDisabled={current || !!busy} onPress={() => view.retryAsset(asset.id)} />}
+                  <AssetAction label="重新识别" icon={RotateCcw} isDisabled={current || !!busy} onPress={() => view.retryAsset(asset.id)} />}
               </div>
               {asset.error && <p className="col-start-2 col-end-4 break-words text-tiny text-danger">{asset.error}</p>}
             </li>
@@ -222,7 +224,7 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
       <ModalBody><p className="break-words">{stopTarget?.name ? '素材：' + stopTarget.name : '将停止本项目的 ' + (stopTarget?.ids.length ?? 0) + ' 个任务。'}</p>
         <p>已返回的识别证据和收集结果会保留。</p></ModalBody>
       <ModalFooter><Button variant="flat" onPress={() => setStopTarget(undefined)}>取消</Button>
-        <Button color="danger" onPress={() => { if (stopTarget) void view.control('stop',stopTarget.ids); setStopTarget(undefined) }}>确认停止</Button></ModalFooter>
+        <Button color="danger" onPress={() => { if (stopTarget) void view.control('stop', stopTarget.ids); setStopTarget(undefined) }}>确认停止</Button></ModalFooter>
     </ModalContent></Modal>
   </main>
 }
