@@ -159,6 +159,18 @@ export function dataRequest<T>(action: DataRequest): Promise<T> {
 
 /** 页面获取的调度控制接口。 */
 export const background = {
+  /** 等待当前页面的事务和最后一批识别证据保存。
+   * @returns {Promise<void>} 此调度器已停止领取任务，可以安全重启。
+   */
+  async prepareUpdate(): Promise<void> {
+    if (worker) await call({ type: 'prepareUpdate' })
+  },
+  /** 更新取消或失败后恢复队列。
+   * @returns {Promise<void>} 原调度器可重新领取任务。
+   */
+  async resumeAfterUpdate(): Promise<void> {
+    if (worker) await call({ type: 'resumeAfterUpdate' })
+  },
   snapshot: () => state,
   subscribe(listener: () => void) {
     listeners.add(listener)

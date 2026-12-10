@@ -33,14 +33,20 @@ export const modelVersion = manifest.version
 
 /**
  * 从同源静态目录读取并核对一个模型文件。
+ * @param {string} version 目标模型的不可变版本目录。
  * @param {string} path 模型版本目录内的资源路径。
  * @param {string} expected 文档固定的 SHA-256。
  * @returns {Promise<Uint8Array<ArrayBuffer>>} 已校验的文件内容。
  */
-async function fetchVerified(path: string, expected: string): Promise<Uint8Array<ArrayBuffer>> {
+async function fetchVerified(
+  version: string,
+  path: string,
+  expected: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   // 校验后的模型由 IndexedDB 缓存，首次并行打开时避免重复争写浏览器 HTTP 缓存。
-  const response = await fetch(`${import.meta.env.BASE_URL}models/${manifest.version}/${path}`, {
+  const response = await fetch(`${import.meta.env.BASE_URL}models/${version}/${path}`, {
     cache: 'no-store',
+    signal: AbortSignal.timeout(90_000),
   })
   if (!response.ok) throw new Error(`模型文件下载失败（${response.status}）：${path}`)
   const buffer = await response.arrayBuffer()
@@ -53,16 +59,20 @@ async function fetchVerified(path: string, expected: string): Promise<Uint8Array
 /**
  * 复用当前版本的本地模型，缺失时校验四个文件并整体入库。
  * @param {(progress: ResourceProgress) => void} [onProgress] 当前资源步骤回调。
+ * @param {typeof manifest} target 当前或待更新版本的模型清单。
  * @returns {Promise<ModelResources>} 同版本模型和字符字典。
  */
-export async function loadModels(onProgress?: (progress: ResourceProgress) => void): Promise<ModelResources> {
+export async function loadModels(
+  onProgress?: (progress: ResourceProgress) => void,
+  target = manifest,
+): Promise<ModelResources> {
   const database = await openDB('planet-ocr-resources', 1, {
     upgrade(db) {
       db.createObjectStore('models')
     },
   })
   try {
-    const cached: ModelResources | undefined = await database.get('models', manifest.version)
+    const cached: ModelResources | undefined = await database.get('models', target.version)
     if (cached) {
       onProgress?.({ message: '已加载本地模型', completed: 4, total: 4 })
       return cached
@@ -70,11 +80,11 @@ export async function loadModels(onProgress?: (progress: ResourceProgress) => vo
 
     // 逐文件报告进度，全部通过之后才写入可用版本。
     const files = new Map<string, Uint8Array<ArrayBuffer>>()
-    for (const [kind, model] of Object.entries(manifest.models)) {
+    for (const [kind, model] of Object.entries(target.models)) {
       for (const [name, hash] of Object.entries(model.files)) {
         const path = `${kind}/${name}`
         onProgress?.({ message: `加载模型文件 ${path}`, completed: files.size, total: 4 })
-        files.set(path, await fetchVerified(path, hash))
+        files.set(path, await fetchVerified(target.version, path, hash))
       }
     }
     const decoder = new TextDecoder()
@@ -88,14 +98,14 @@ export async function loadModels(onProgress?: (progress: ResourceProgress) => vo
       throw new Error('识别模型的字符字典无效，请重新准备官方发布包')
     }
     const resources: ModelResources = {
-      version: manifest.version,
+      version: target.version,
       detection: files.get('det/inference.onnx')!,
       recognition: files.get('rec/inference.onnx')!,
       detectionConfig: decoder.decode(files.get('det/inference.yml')!),
       recognitionConfig,
       dictionary: ['', ...characters, ' '],
     }
-    await database.put('models', resources, manifest.version)
+    await database.put('models', resources, target.version)
     onProgress?.({ message: '模型校验完成', completed: 4, total: 4 })
     return resources
   } finally {

@@ -13,11 +13,12 @@ import {
   Progress,
   Spinner,
 } from '@heroui/react'
-import { ChevronRight, Folder, FolderOpen, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, Folder, FolderOpen, Info, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Catalog } from '../catalog'
 import { createProject, deleteProject, listProjects, type ProjectSummary, storageUsage } from '../projects'
 import { background } from '../tasks/background'
+import { useRelease } from './ReleaseManager'
 
 /** 将容量转换为可读的二进制单位。
  * @param {number} value 字节数。
@@ -35,6 +36,7 @@ export function formatBytes(value: number): string {
  * @returns {JSX.Element} 项目列表和本地空间统计。
  */
 export function ProjectsPage({ catalog, navigate }: { catalog: Catalog; navigate(path: string): void }) {
+  const { openAbout } = useRelease()
   const [items, setItems] = useState<ProjectSummary[]>()
   const [space, setSpace] = useState<Awaited<ReturnType<typeof storageUsage>>>()
   const [selected, setSelected] = useState<ProjectSummary>()
@@ -115,6 +117,14 @@ export function ProjectsPage({ catalog, navigate }: { catalog: Catalog; navigate
       <header className="page-heading flex-wrap justify-between">
         <h1>我的项目</h1>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="flat"
+            startContent={<Info size={16} aria-hidden />}
+            isDisabled={!!busy}
+            onPress={openAbout}
+          >
+            关于
+          </Button>
           <Button
             color="primary"
             isDisabled={!!busy}

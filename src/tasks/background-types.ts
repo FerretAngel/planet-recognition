@@ -49,7 +49,7 @@ export type Command = 'wake' | 'retrySave'
 
 /** 页面发给唯一调度器的消息。 */
 export type Request =
-  | { type: 'initialize' }
+  | { type: 'initialize' | 'prepareUpdate' | 'resumeAfterUpdate' }
   | { type: 'data'; action: DataRequest }
   | { type: 'command'; action: Command; projectId: string; assetId?: string }
   | { type: 'control'; action: QueueAction; projectId: string; assetIds: string[] }

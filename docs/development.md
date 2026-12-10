@@ -86,3 +86,9 @@ REFERENCE_FRAMES=/path/to/reference.json REPLAY_DIR=/path/to/new-output pnpm tes
 ```
 
 更新上游图鉴快照可运行 `pnpm sync:catalog`。
+
+## 发布版本与离线更新
+
+发布前同步修改 `package.json` 的三段数字版本号，并在 `src/pwa/releases.json` 顶部追加同版本的日期和玩家可见的改动。保留已有条目，跨版本更新时应用会展示期间的全部日志。构建会校验版本顺序并生成轻量公告 `version.json` 和带 SHA-256 摘要的独立资源清单。
+
+使用生产构建在 HTTPS 或 localhost 验证 PWA。首次成功打开后，「我的项目 → 关于」会显示离线准备状态。准备包括应用、图鉴词库和推理资源；图鉴缩略图在浏览时缓存。之后启动只检查公告，用户确认更新并完成校验后才切换版本。模型按模型版本复用，项目数据独立保存在 IndexedDB。

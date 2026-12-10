@@ -14,6 +14,8 @@ Keep the icons and names in view when recording. After recognition, select **结
 2. **Add your media and start recognition.** The web app opens an initial project (初始项目). Choose **添加素材** to add recordings or screenshots, then **全部开始** to start. Add future captures to this project, or create another under **我的项目** for a different save.
 3. **Review your collection.** Under the **全部** (all) category, select **已收集** to see your collection. You can also look up entries by name or category. If an icon was obscured or a result looks wrong, open **结果** to see the source frame. Use **收集** to mark the item or **取消收集** to unmark it. Your edits take precedence over later recognition results.
 
+Open My Projects → About to see the installed version, release notes and installation options. After the first online launch, wait until About shows that offline recognition is ready. You can then reopen projects and process recordings offline. Catalog thumbnails are cached as you browse.
+
 ## How recognition works
 
 OCR reads the text and assigns it a confidence score. The app normalizes the text, filters out placeholders and interface labels, then looks up each name in the catalog. For example, if OCR reads 龙舌兰丛 as 龙舌兰从, an exact lookup fails, but fuzzy matching can still find the catalog name one character away. The candidate keeps the original OCR confidence score.

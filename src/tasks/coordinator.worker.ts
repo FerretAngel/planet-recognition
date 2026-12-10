@@ -43,6 +43,8 @@ let queued = 0
 let pumping = false
 let requested = false
 let enabled = false
+let updating = false
+const inFlight = new Set<Promise<void>>()
 let failure: string | undefined
 let watching: string | undefined
 let visible = true
@@ -159,7 +161,7 @@ function saved(
 async function recognize(job: QueuedJob) {
   const { projectId: id, assetId } = job
   const { asset, catalog } = await executeData<LoadedJob>({ op: 'job', id, assetId })
-  if (!asset.original || !['queued', 'running'].includes(asset.status)) return
+  if (updating || !asset.original || !['queued', 'running'].includes(asset.status)) return
   const lease = crypto.randomUUID()
   const pendingClaim: NonNullable<typeof claiming> = { lease }
   claiming = pendingClaim
@@ -244,14 +246,20 @@ async function recognize(job: QueuedJob) {
     pausing: pendingClaim.interrupt === 'paused',
     finished,
   }
-  if (pendingClaim.interrupt) task.stop()
+  if (updating || pendingClaim.interrupt) task.stop()
   publish()
   try {
     const timer = self.setInterval(checkpoint, 3000)
     const final = await task.run().finally(() => self.clearInterval(timer))
     await saving
     const status: AssetStatus =
-      saveError || final.status === 'error' ? 'error' : final.status === 'finished' ? 'finished' : 'stopped'
+      saveError || final.status === 'error'
+        ? 'error'
+        : final.status === 'finished'
+          ? 'finished'
+          : updating
+            ? 'running'
+            : 'stopped'
     const write = {
       op: 'progress' as const,
       id,
@@ -283,7 +291,7 @@ async function recognize(job: QueuedJob) {
 /** 合并重复唤醒，每次领取时重新查询数据库，以覆盖排队期间的暂停或删除。 */
 async function pump() {
   requested = true
-  if (!enabled) return
+  if (!enabled || updating) return
   if (pumping) {
     if (active) {
       const current = active
@@ -315,10 +323,17 @@ async function pump() {
         if (!available.some((next) => next.assetId === job.assetId && next.projectId === job.projectId))
           return
         queued = Math.max(0, available.length - 1)
-        await recognize(job)
+        if (updating) return
+        const work = recognize(job)
+        inFlight.add(work)
+        try {
+          await work
+        } finally {
+          inFlight.delete(work)
+        }
       })
       requested = true
-    } while (requested)
+    } while (requested && !updating)
   } catch (error) {
     failure = String(error)
     queued = 0
@@ -369,12 +384,25 @@ async function initialize(id: number) {
   }
 }
 
-/** 响应页面命令。耗时识别在消息之外驱动，使读写、暂停与路由订阅可以独立处理。 */
-self.onmessage = async ({ data }: MessageEvent<Request & { id: number }>) => {
+/** 响应页面命令，独立处理读写、暂停、更新和路由订阅。
+ * @param {Request & {id:number}} data 带请求编号的页面命令。
+ * @returns {Promise<void>} 处理完毕，已回复需要回执的请求。
+ */
+async function handle(data: Request & { id: number }) {
   const id = data.id
   let result: unknown
   try {
     switch (data.type) {
+      case 'prepareUpdate':
+        updating = true
+        active?.task.stop()
+        await Promise.all([...inFlight])
+        if (pendingSaves.size) throw new Error('有识别结果尚未保存。请先在项目中重试保存，再更新。')
+        break
+      case 'resumeAfterUpdate':
+        updating = false
+        if (enabled) void pump()
+        break
       case 'initialize':
         await initialize(id)
         break
@@ -532,4 +560,19 @@ self.onmessage = async ({ data }: MessageEvent<Request & { id: number }>) => {
   } finally {
     if (operations.delete(id)) publish()
   }
+}
+
+// 与识别一起等待重启前已发出的项目读写，避免更新截断导入或保存。
+self.onmessage = ({ data }: MessageEvent<Request & { id: number }>) => {
+  if (!['initialize', 'data', 'command', 'control', 'abandon'].includes(data.type)) {
+    void handle(data)
+    return
+  }
+  if (updating) {
+    send({ type: 'reply', id: data.id, error: '正在更新，请稍后重试' })
+    return
+  }
+  const work = handle(data)
+  inFlight.add(work)
+  void work.finally(() => inFlight.delete(work))
 }

@@ -86,3 +86,9 @@ REFERENCE_FRAMES=/path/to/reference.json REPLAY_DIR=/path/to/new-output pnpm tes
 ```
 
 Run `pnpm sync:catalog` to update the upstream catalog snapshot.
+
+## Releases and offline updates
+
+For a release, set the three-part numeric version in `package.json` and prepend its date and player-facing changes to `src/pwa/releases.json`. Keep previous entries so players can see every change since their last version. The build validates the ordering and generates a small announcement in `version.json` and a separate resource manifest with SHA-256 digests.
+
+Test the production build over HTTPS or localhost. After initialization, My Projects → About shows offline readiness. The app, catalog and inference resources are prepared for offline use. Catalog thumbnails are cached as players view them. Subsequent launches check the announcement. The running version switches after the player accepts and verification finishes. Models are reused by model version and project data stays in IndexedDB.

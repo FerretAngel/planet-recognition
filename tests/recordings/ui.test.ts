@@ -311,11 +311,23 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     assert(await plain.getByRole('link', { name: '重新加载' }).isVisible())
     await plain.close()
     const updated = await browser.newPage()
-    await updated.route('**/version.json', (route) => route.fulfill({ json: { build: 'new-release' } }), {
-      times: 1,
-    })
+    await updated.route(
+      '**/version.json',
+      (route) =>
+        route.fulfill({
+          json: {
+            build: 'new-release',
+            version: '9.0.0',
+            releases: [{ version: '9.0.0', date: '', changes: ['测试更新'] }],
+          },
+        }),
+      {
+        times: 1,
+      },
+    )
     await updated.goto(server.resolvedUrls!.local[0] + '#/projects')
-    await updated.getByRole('button', { name: '重新加载' }).click()
+    await updated.getByText('测试更新').waitFor()
+    await updated.getByRole('button', { name: '稍后' }).click()
     await updated.getByRole('heading', { name: '我的项目' }).waitFor({ timeout: 65000 })
     assert.strictEqual(updated.url(), server.resolvedUrls!.local[0] + '#/projects')
     await updated.close()

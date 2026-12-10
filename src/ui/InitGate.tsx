@@ -3,8 +3,9 @@ import { Alert, Button, Card, CardBody, Progress } from '@heroui/react'
 import { MonitorCheck } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import type { Catalog } from '../catalog'
-import { BrowserCompatibilityError, initializeApp, needsReload } from '../initialization'
+import { BrowserCompatibilityError, initializeApp } from '../initialization'
 import { homeProjectId } from '../projects'
+import { useRelease } from './ReleaseManager'
 
 /** 初始化成功后才挂载的业务页面。 */
 interface GateProps {
@@ -18,10 +19,10 @@ interface GateProps {
  */
 export function InitGate({ children }: GateProps) {
   const [catalog, setCatalog] = useState<Catalog>()
-  const [message, setMessage] = useState('检查应用版本')
+  const [message, setMessage] = useState('准备本地识别资源')
   const [error, setError] = useState<Error>()
   const [retry, setRetry] = useState(0)
-  const [reload, setReload] = useState(false)
+  const { onReady } = useRelease()
   // biome-ignore lint/correctness/useExhaustiveDependencies: 手动重试时需要取消上轮初始化并重新加载。
   useEffect(() => {
     const controller = new AbortController()
@@ -33,13 +34,8 @@ export function InitGate({ children }: GateProps) {
     const position = history.state?.planetIndex ?? 0
     history.replaceState({ planetTarget: destination, planetIndex: position }, '', '#/init')
     setError(undefined)
-    setReload(false)
-    setMessage('检查应用版本')
+    setMessage('准备本地识别资源')
     const run = async () => {
-      if (await needsReload(controller.signal)) {
-        if (active) setReload(true)
-        return
-      }
       const loaded = await initializeApp((step) => {
         if (active) setMessage(step)
       }, controller.signal)
@@ -48,6 +44,7 @@ export function InitGate({ children }: GateProps) {
       if (active) {
         history.replaceState({ planetIndex: position }, '', '#' + target)
         setCatalog(loaded)
+        onReady()
       }
     }
     run().catch((reason) => {
@@ -57,7 +54,7 @@ export function InitGate({ children }: GateProps) {
       active = false
       controller.abort()
     }
-  }, [retry])
+  }, [retry, onReady])
   if (catalog) return children(catalog)
   const incompatible = error instanceof BrowserCompatibilityError
   return (
@@ -69,22 +66,9 @@ export function InitGate({ children }: GateProps) {
             <span className="text-sm">星布谷地图鉴助手</span>
           </div>
           <h1 className="text-2xl font-semibold">
-            {reload
-              ? '有新版本可用'
-              : incompatible
-                ? '当前环境缺少识别能力'
-                : error
-                  ? '初始化未完成'
-                  : '准备识别环境'}
+            {incompatible ? '当前环境缺少识别能力' : error ? '初始化未完成' : '准备识别环境'}
           </h1>
-          {reload ? (
-            <>
-              <p>重新加载后即可使用新版本。</p>
-              <Button className="self-start" color="primary" onPress={() => location.reload()}>
-                重新加载
-              </Button>
-            </>
-          ) : error ? (
+          {error ? (
             <>
               <Alert
                 role="alert"
