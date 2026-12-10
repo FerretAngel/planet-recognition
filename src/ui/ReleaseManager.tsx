@@ -362,18 +362,23 @@ export function ReleaseManager({ children }: { children: ReactNode }) {
                 <Notes entries={entries} />
               </>
             )}
-            {screen !== 'busy' && message && (
+            {screen === 'offer' && message && (
               <p role="status" className="text-sm">
                 {message}
               </p>
             )}
           </ModalBody>
           {screen !== 'busy' && (
-            <ModalFooter>
+            <ModalFooter className="flex-wrap">
               {screen === 'about' && (
-                <Button variant="flat" isLoading={checking} onPress={check}>
-                  检查更新
-                </Button>
+                <>
+                  <p role="status" aria-atomic="true" className="w-full text-sm empty:hidden">
+                    {message}
+                  </p>
+                  <Button variant="flat" isLoading={checking} isDisabled={checking} onPress={check}>
+                    {checking ? '正在检查更新…' : '检查更新'}
+                  </Button>
+                </>
               )}
               {screen === 'offer' ? (
                 <>

@@ -44,6 +44,8 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
 
   let root = source
   let corrupt = false
+  let versionGate: Promise<void> | undefined
+  let finishCheck: (() => void) | undefined
   const requests: string[] = []
   const mime: Record<string, string> = {
     '.js': 'text/javascript',
@@ -62,6 +64,7 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
     }
     requests.push(path)
     try {
+      if (path === 'version.json') await versionGate
       const bytes = await readFile(join(root, path))
       res.setHeader('Content-Type', mime[extname(path)] || 'application/octet-stream')
       res.setHeader('Cache-Control', 'no-store')
@@ -92,6 +95,32 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
     await button('关于').click()
     await page.getByText(/离线识别已就绪/).waitFor()
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    // 在日志顶部检查更新。反馈应直接出现在视口内，包括断网后的重试。
+    versionGate = new Promise<void>((resolve) => {
+      finishCheck = resolve
+    })
+    for (const offline of [false, true, false]) {
+      await ctx.setOffline(offline)
+      await button('检查更新').click()
+      if (versionGate) {
+        const pending = page.getByRole('button', { name: /正在检查更新/ })
+        await pending.waitFor()
+        assert(await pending.isDisabled())
+        finishCheck?.()
+        versionGate = undefined
+      }
+      const feedback = page
+        .getByRole('dialog')
+        .getByText(offline ? '无法连接版本服务，请检查网络后重试。' : '当前已是最新版本', { exact: true })
+      await feedback.waitFor()
+      assert(
+        await feedback.evaluate((node) => {
+          const rect = node.getBoundingClientRect()
+          return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+        }),
+        '检查结果应无需滚动即可看到',
+      )
+    }
     await page.keyboard.press('Escape')
     await page.goto(original)
     root = join(folder, 'dist')
@@ -165,6 +194,7 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
     )
     throw error
   } finally {
+    finishCheck?.()
     await ctx.close()
     server.closeAllConnections()
     await new Promise<void>((done) => server.close(() => done()))

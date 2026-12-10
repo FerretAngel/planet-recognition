@@ -22,19 +22,6 @@ html {
 #root .boot {
   min-height: auto;
 }
-.project-source {
-  @apply flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1 px-5 pt-4 text-center text-sm text-default-600;
-  padding-bottom: calc(4rem + env(safe-area-inset-bottom));
-}
-.project-source a {
-  @apply underline underline-offset-4 hover:text-foreground;
-  overflow-wrap: anywhere;
-}
-@media (min-width: 48rem) {
-  .project-source {
-    padding: 1rem 5rem max(1.25rem, env(safe-area-inset-bottom));
-  }
-}
 .theme-switch {
   --expanded-width: 12rem;
   position: fixed;

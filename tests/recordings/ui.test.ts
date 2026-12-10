@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Page } from 'playwright-core'
 import { assert } from 'vitest'
 import { previewSite, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
@@ -10,6 +11,21 @@ import { recordingPath } from '../recording.ts'
 /** 该验收页面用于释放模拟故障的控制标志。 */
 declare const window: Window &
   Pick<typeof globalThis, 'Worker'> & { releaseRecognition(): void; retryInit: boolean; restoreData: boolean }
+
+/** 检查各页面共享的图标链接及其水平位置。
+ * @param {Page} page 当前打开的启动页或项目页面。
+ * @returns {Promise<void>} 链接、图标和居中位置均已验证。
+ */
+async function checkSourceLink(page: Page) {
+  const footer = page.getByRole('contentinfo')
+  const link = footer.getByRole('link', { name: 'GitHub', exact: true })
+  assert.equal(await link.getAttribute('href'), 'https://github.com/FerretAngel/planet-recognition')
+  assert(await link.locator('svg').isVisible())
+  const area = await footer.boundingBox()
+  const bounds = await link.boundingBox()
+  assert(area && bounds)
+  assert(Math.abs(bounds.x + bounds.width / 2 - (area.x + area.width / 2)) <= 1)
+}
 
 test('从项目界面识别、校对、备份并恢复多份素材', async ({ browser, folder }) => {
   const clip = join(folder, 'planet-ui-three.mp4')
@@ -91,8 +107,10 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     })
     await page.goto(server.resolvedUrls!.local[0])
     await page.getByRole('heading', { name: '初始项目', exact: true }).waitFor({ timeout: 65000 })
+    await checkSourceLink(page)
     await button('我的项目').click()
     await button('新建项目').waitFor()
+    await checkSourceLink(page)
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     const theme = page.getByRole('button', { name: /外观模式，当前/ })
     const shell = page.locator('.theme-switch')
@@ -304,11 +322,14 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     await touch.getByRole('heading', { name: '当前环境缺少识别能力' }).tap()
     assert.strictEqual(await touch.getByRole('tablist', { name: '外观模式' }).count(), 0)
     assert(await touch.locator('html.dark').count())
+    await checkSourceLink(touch)
     await touch.close()
     const plain = await browser.newPage({ javaScriptEnabled: false })
+    await plain.route('**/*.css', (route) => route.abort())
     await plain.goto(server.resolvedUrls!.local[0])
     assert(await plain.getByText(/请在浏览器设置中启用 JavaScript/).isVisible())
     assert(await plain.getByRole('link', { name: '重新加载' }).isVisible())
+    await checkSourceLink(plain)
     await plain.close()
     const updated = await browser.newPage()
     await updated.route(
