@@ -1,6 +1,6 @@
 /** 记录整段验收使用的模型、词库、视频解码、OCR 与取色实现。 */
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 
 /** 分段视频在原录屏中的位置。 */
 export interface Segment {

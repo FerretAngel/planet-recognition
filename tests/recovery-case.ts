@@ -81,7 +81,6 @@ export async function runCase(
         let late = 0
         let recovery: string | undefined
         let interruptedAt: number | undefined
-        let releasedAt
         let disposalCount = 0
         let task: InstanceType<typeof RecognitionTask>
         let staleSpeed = false
@@ -203,7 +202,7 @@ export async function runCase(
           },
         )
         const progress = await task.run()
-        releasedAt = performance.now()
+        const releasedAt = performance.now()
         // 原始句柄在重试、完成、失败与停止之后都应不可再次克隆。
         const closed = originals.every((frame) => {
           try {

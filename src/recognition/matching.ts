@@ -7,6 +7,7 @@ import type { LineEvidence, OcrLine } from './types'
  * @returns {string} 移除 Unicode 空白的 NFKC 文本。
  */
 function normalize(value: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: OCR 输入中的 U+001C 至 U+001F 分隔符也应与普通空白一起清除。
   return value.normalize('NFKC').replace(/[\p{White_Space}\u001c-\u001f]/gu, '')
 }
 
@@ -32,7 +33,7 @@ function distance(left: string[], right: string[]): number {
  * @returns {string} 可用于十进制比较的字符串。
  */
 function decimalText(value: string): string {
-  return value.replace(/\p{Decimal_Number}/gu, digit => {
+  return value.replace(/\p{Decimal_Number}/gu, (digit) => {
     if (digit >= '0' && digit <= '9') return digit
     const code = digit.codePointAt(0)!
     let first = code
@@ -54,26 +55,50 @@ export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvide
     names.set(key, entries)
   }
   for (const ids of names.values()) ids.sort((a, b) => a - b)
-  const dictionary = [...names.keys()].map(key => ({ key, letters: [...key] }))
-  const controls = new Set(['万象收藏', '当前收藏值', '作物', '采摘材料', '环境植物', '水生生物', '陆地生物', '海岸生物',
-    ...catalog.categories.map(row => row.name)])
+  const dictionary = [...names.keys()].map((key) => ({ key, letters: [...key] }))
+  const controls = new Set([
+    '万象收藏',
+    '当前收藏值',
+    '作物',
+    '采摘材料',
+    '环境植物',
+    '水生生物',
+    '陆地生物',
+    '海岸生物',
+    ...catalog.categories.map((row) => row.name),
+  ])
   /** 匹配所有原始行，再使用相邻进度数字复核同名分组。
    * @param {OcrLine[]} lines 同一帧的所有 OCR 行。
    * @returns {LineEvidence[]} 保留证据顺序的匹配结果。
    */
   return function matchFrame(lines: OcrLine[]): LineEvidence[] {
-    const result: LineEvidence[] = lines.map(line => {
+    const result: LineEvidence[] = lines.map((line) => {
       const normalized = normalize(line.text)
       const group = Object.hasOwn(catalog.groupTotals, normalized)
       const exact = names.get(normalized)
       let ignoredReason: string | null = null
-      if (!normalized || normalized.includes('?') || !/\p{L}/u.test(normalized)
-        || /\p{Nd}+(?:[.,]\p{Nd}+)?(?:[/⁄∕]\p{Nd}+|%)/u.test(normalized)) ignoredReason = 'placeholder_or_count'
-      else if (controls.has(normalized) || /收集度|默认顺序/u.test(normalized) || (group && !exact)) ignoredReason = 'control_or_group_title'
-      const row: LineEvidence = { ...line, normalized, match: ignoredReason ? 'ignored' : 'unmatched', candidateIds: [],
-        ignoredReason, distance: null, alsoGroupTitle: false, icon: null }
+      if (
+        !normalized ||
+        normalized.includes('?') ||
+        !/\p{L}/u.test(normalized) ||
+        /\p{Nd}+(?:[.,]\p{Nd}+)?(?:[/⁄∕]\p{Nd}+|%)/u.test(normalized)
+      )
+        ignoredReason = 'placeholder_or_count'
+      else if (controls.has(normalized) || /收集度|默认顺序/u.test(normalized) || (group && !exact))
+        ignoredReason = 'control_or_group_title'
+      const row: LineEvidence = {
+        ...line,
+        normalized,
+        match: ignoredReason ? 'ignored' : 'unmatched',
+        candidateIds: [],
+        ignoredReason,
+        distance: null,
+        alsoGroupTitle: false,
+        icon: null,
+      }
       if (ignoredReason) return row
-      if (exact) return { ...row, match: 'exact', candidateIds: [...exact], distance: 0, alsoGroupTitle: group }
+      if (exact)
+        return { ...row, match: 'exact', candidateIds: [...exact], distance: 0, alsoGroupTitle: group }
       if (!/^[\u3400-\u9fff]{2,}$/u.test(normalized)) return row
       const letters = [...normalized]
       let best = letters.length < 6 ? 1 : 2
@@ -90,8 +115,10 @@ export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvide
       return row
     })
     const bounds = lines.map(({ polygon }) => ({
-      left: Math.min(...polygon.map(p => p[0])), right: Math.max(...polygon.map(p => p[0])),
-      top: Math.min(...polygon.map(p => p[1])), bottom: Math.max(...polygon.map(p => p[1])),
+      left: Math.min(...polygon.map((p) => p[0])),
+      right: Math.max(...polygon.map((p) => p[0])),
+      top: Math.min(...polygon.map((p) => p[1])),
+      bottom: Math.max(...polygon.map((p) => p[1])),
     }))
     for (const [index, row] of result.entries()) {
       if (!row.alsoGroupTitle) continue
@@ -108,12 +135,23 @@ export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvide
         const progress = /^(\d+)[/⁄∕](\d+)$/u.exec(text)
         if (progress) return +progress[1] <= +progress[2] && +progress[2] > 0
         if (!/^\d+$/u.test(text) || gap > 0.55 * h || ch > 0.9 * h) return false
-        return catalog.groupTotals[row.normalized].some(total => {
+        return catalog.groupTotals[row.normalized].some((total) => {
           const suffix = '7' + total
-          return text.length > suffix.length && text.endsWith(suffix) && Number(text.slice(0, -suffix.length)) <= total
+          return (
+            text.length > suffix.length &&
+            text.endsWith(suffix) &&
+            Number(text.slice(0, -suffix.length)) <= total
+          )
         })
       })
-      if (isHeader) Object.assign(row, { match: 'ignored', candidateIds: [], distance: null, alsoGroupTitle: false, ignoredReason: 'group_title_next_to_count' })
+      if (isHeader)
+        Object.assign(row, {
+          match: 'ignored',
+          candidateIds: [],
+          distance: null,
+          alsoGroupTitle: false,
+          ignoredReason: 'group_title_next_to_count',
+        })
     }
     return result
   }

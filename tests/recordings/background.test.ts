@@ -1,11 +1,11 @@
 /** 在独立 Chromium 配置中验证跨路由识别、线程面板以及真正关闭页面后的断点恢复。 */
-import { assert } from 'vitest'
+
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { test, previewSite } from '../browser-fixtures.ts'
-import { recordingPath } from '../recording.ts'
-
+import { assert } from 'vitest'
 import type { ProjectAsset } from '../../src/projects/types'
+import { previewSite, test } from '../browser-fixtures.ts'
+import { recordingPath } from '../recording.ts'
 
 /** 观察到的素材及其已提交的原片帧号。 */
 type Checkpoint = { asset: ProjectAsset | undefined; indices: number[] }
@@ -135,19 +135,22 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
   const control = page.getByRole('slider', { name: '推理核心上限' })
   if (budget === 4) {
     // 预览、取消和提交分别验证，确认后才允许退出或创建实际线程。
-    const dialog = page.getByRole('dialog', {name:'调整推理核心'})
+    const dialog = page.getByRole('dialog', { name: '调整推理核心' })
     await control.press('Home')
     await dialog.getByText(/预计释放约.*1200 MiB/).waitFor()
-    await dialog.getByText('取消', {exact:true}).click()
+    await dialog.getByText('取消', { exact: true }).click()
     assert.strictEqual(await control.inputValue(), '4')
     await checkCount(5)
     await control.press('Home')
-    await dialog.getByRole('button', {name:'确认调整'}).click()
+    await dialog.getByRole('button', { name: '确认调整' }).click()
     await checkCount(2)
     await control.press('End')
     await dialog.getByText(/预计增加约.*1200 MiB/).waitFor()
-    await dialog.getByRole('alert').filter({hasText:/设备可能明显卡顿/}).waitFor()
-    await dialog.getByRole('button', {name:'确认调整'}).click()
+    await dialog
+      .getByRole('alert')
+      .filter({ hasText: /设备可能明显卡顿/ })
+      .waitFor()
+    await dialog.getByRole('button', { name: '确认调整' }).click()
     await checkCount(5)
     assert.strictEqual(
       await page.evaluate(() => JSON.parse(localStorage.getItem('planet:recognition:settings')!).workers),
@@ -158,9 +161,12 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
   } else {
     assert(await control.isEnabled())
   }
-  await panel.getByText('CPU', {exact:true}).first().waitFor()
+  await panel.getByText('CPU', { exact: true }).first().waitFor()
   await page.keyboard.press('Escape')
-  await page.getByText(/预计剩余 \d/).first().waitFor()
+  await page
+    .getByText(/预计剩余 \d/)
+    .first()
+    .waitFor()
   const expected = Array.from({ length: frameCount }, (_, i) => i)
   if (budget === 2) {
     // 以另一项目的详情作为重新进入的首个路由，恢复队列必须能独立发现原项目的任务。

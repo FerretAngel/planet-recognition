@@ -45,7 +45,7 @@ function orderedPoints(cv: Cv, rect: OpenCV.RotatedRect): Point[] {
   const points = cv.RotatedRect.points(rect).sort((a, b) => a.x - b.x)
   const left = points.slice(0, 2).sort((a, b) => a.y - b.y)
   const right = points.slice(2).sort((a, b) => a.y - b.y)
-  return [left[0], right[0], right[1], left[1]].map(p => [p.x, p.y])
+  return [left[0], right[0], right[1], left[1]].map((p) => [p.x, p.y])
 }
 
 /** 根据一个 DB 轮廓确定框内平均概率并做圆角外扩。
@@ -59,14 +59,24 @@ function contourBox(cv: Cv, contour: OpenCV.Mat, probabilities: OpenCV.Mat): Box
   const rect = cv.minAreaRect(contour)
   if (Math.min(rect.size.width, rect.size.height) < 3) return null
   const points = orderedPoints(cv, rect)
-  const xs = points.map(p => p[0]), ys = points.map(p => p[1])
-  const left = Math.max(0, Math.floor(Math.min(...xs))), top = Math.max(0, Math.floor(Math.min(...ys)))
-  const right = Math.min(probabilities.cols - 1, Math.ceil(Math.max(...xs))), bottom = Math.min(probabilities.rows - 1, Math.ceil(Math.max(...ys)))
+  const xs = points.map((p) => p[0]),
+    ys = points.map((p) => p[1])
+  const left = Math.max(0, Math.floor(Math.min(...xs))),
+    top = Math.max(0, Math.floor(Math.min(...ys)))
+  const right = Math.min(probabilities.cols - 1, Math.ceil(Math.max(...xs))),
+    bottom = Math.min(probabilities.rows - 1, Math.ceil(Math.max(...ys)))
   const scope = new MatScope()
   try {
     const roi = scope.keep(probabilities.roi(new cv.Rect(left, top, right - left + 1, bottom - top + 1)))
     const mask = scope.keep(cv.Mat.zeros(roi.rows, roi.cols, cv.CV_8U))
-    const vertices = scope.keep(cv.matFromArray(4, 1, cv.CV_32SC2, points.flatMap(([x, y]) => [Math.trunc(x - left), Math.trunc(y - top)])))
+    const vertices = scope.keep(
+      cv.matFromArray(
+        4,
+        1,
+        cv.CV_32SC2,
+        points.flatMap(([x, y]) => [Math.trunc(x - left), Math.trunc(y - top)]),
+      ),
+    )
     const vector = scope.keep(new cv.MatVector())
     vector.push_back(vertices)
     cv.fillPoly(mask, vector, new cv.Scalar(1))
@@ -78,9 +88,16 @@ function contourBox(cv: Cv, contour: OpenCV.Mat, probabilities: OpenCV.Mat): Box
     offset.AddPath(path, Clipper.JoinType.jtRound, Clipper.EndType.etClosedPolygon)
     const expanded: Clipper.Paths = []
     const { width, height } = rect.size
-    offset.Execute(expanded, width * height * 1.5 * 1024 / (2 * (width + height)))
+    offset.Execute(expanded, (width * height * 1.5 * 1024) / (2 * (width + height)))
     if (expanded.length !== 1 || expanded[0].length < 4) return null
-    const outline = scope.keep(cv.matFromArray(expanded[0].length, 1, cv.CV_32FC2, expanded[0].flatMap(p => [p.X / 1024, p.Y / 1024])))
+    const outline = scope.keep(
+      cv.matFromArray(
+        expanded[0].length,
+        1,
+        cv.CV_32FC2,
+        expanded[0].flatMap((p) => [p.X / 1024, p.Y / 1024]),
+      ),
+    )
     const output = cv.minAreaRect(outline)
     if (Math.min(output.size.width, output.size.height) < 5) return null
     return { polygon: orderedPoints(cv, output), detectionConfidence: +confidence.toFixed(6) }
@@ -99,17 +116,27 @@ function contourBox(cv: Cv, contour: OpenCV.Mat, probabilities: OpenCV.Mat): Box
  * @param {number} height 原始图像高。
  * @returns {Box[]} 按左上角 y、x 排序的文字框。
  */
-export function findBoxes(cv: Cv, data: Float32Array, stride: number, w: number, h: number, width: number, height: number): Box[] {
+export function findBoxes(
+  cv: Cv,
+  data: Float32Array,
+  stride: number,
+  w: number,
+  h: number,
+  width: number,
+  height: number,
+): Box[] {
   const scope = new MatScope()
   try {
     const probabilities = scope.keep(new cv.Mat(h, w, cv.CV_32F))
     const binary = scope.keep(new cv.Mat(h, w, cv.CV_8U))
-    const values = probabilities.data32F, mask = binary.data
+    const values = probabilities.data32F,
+      mask = binary.data
     for (let y = 0; y < h; y++) {
       values.set(data.subarray(y * stride, y * stride + w), y * w)
       for (let x = 0; x < w; x++) mask[y * w + x] = values[y * w + x] > 0.3 ? 255 : 0
     }
-    const contours = scope.keep(new cv.MatVector()), hierarchy = scope.keep(new cv.Mat())
+    const contours = scope.keep(new cv.MatVector()),
+      hierarchy = scope.keep(new cv.Mat())
     cv.findContours(binary, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
     const boxes: Box[] = []
     for (let i = 0; i < Math.min(1000, contours.size()); i++) {
@@ -117,7 +144,10 @@ export function findBoxes(cv: Cv, data: Float32Array, stride: number, w: number,
       try {
         const box = contourBox(cv, contour, probabilities)
         if (!box) continue
-        box.polygon = box.polygon.map(([x, y]) => [Math.min(width - 1, Math.max(0, x * width / w)), Math.min(height - 1, Math.max(0, y * height / h))])
+        box.polygon = box.polygon.map(([x, y]) => [
+          Math.min(width - 1, Math.max(0, (x * width) / w)),
+          Math.min(height - 1, Math.max(0, (y * height) / h)),
+        ])
         boxes.push(box)
       } finally {
         contour.delete()

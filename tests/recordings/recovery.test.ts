@@ -2,9 +2,9 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect } from 'vitest'
-import { test, serve } from '../browser-fixtures.ts'
-import { assertRecovery, runCase } from '../recovery-case.ts'
+import { serve, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
+import { assertRecovery, runCase } from '../recovery-case.ts'
 
 test('真实 OCR 在任务结束前返回彩色与灰色菜肴证据', async ({ browser, folder }) => {
   const clip = join(folder, 'three.mp4')

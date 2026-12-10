@@ -1,10 +1,10 @@
 /** 浏览器验收入口：按原片显示顺序解码，用原始 OCR 文字框调用产品的 HSV 图标判定。 */
 import cvReady from '@techstark/opencv-js'
-import { openVideo, readFrames } from '../../src/video'
 import { attachColors } from '../../src/recognition/color'
-import { MatScope } from '../../src/recognition/vision'
-
 import type { FrameEvidence } from '../../src/recognition/types'
+import { MatScope } from '../../src/recognition/vision'
+import { openVideo, readFrames } from '../../src/video'
+
 declare const window: Window & {
   readOriginalBatch(start: number, count: number): Promise<FrameEvidence[]>
   writeReplayedBatch(batch: FrameEvidence[]): Promise<void>

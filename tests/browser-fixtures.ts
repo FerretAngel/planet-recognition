@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createServer, preview } from 'vite'
-import { onTestFinished, test as base } from 'vitest'
+import { test as base, onTestFinished } from 'vitest'
 
 export const test = base.extend<{ browser: import('playwright-core').Browser; folder: string }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Vitest 通过参数解构识别 fixture 依赖，此处没有依赖。
   browser: async ({}, use) => {
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH,
@@ -18,6 +19,7 @@ export const test = base.extend<{ browser: import('playwright-core').Browser; fo
       await browser.close()
     }
   },
+  // biome-ignore lint/correctness/noEmptyPattern: Vitest 通过参数解构识别 fixture 依赖，此处没有依赖。
   folder: async ({}, use) => {
     const folder = await mkdtemp(join(tmpdir(), 'planet-test-'))
     try {

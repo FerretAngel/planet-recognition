@@ -1,8 +1,9 @@
 /** 用真实页面、调度 Worker 和 IndexedDB 验证三份素材的手动入队与独立暂停。 */
-import { assert } from 'vitest'
+
 import { copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test, previewSite } from '../browser-fixtures.ts'
+import { assert } from 'vitest'
+import { previewSite, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 declare const window: Window & Pick<typeof globalThis, 'Worker'> & { seenFrames: Record<string, number[]> }
@@ -22,7 +23,8 @@ test('暂停和停止只影响选中素材，刷新后保留检查点', async ({
         super(...args)
         this.addEventListener('message', ({ data }) => {
           if (data.type === 'project' && data.event.type === 'frame') {
-            ;(window.seenFrames[data.event.assetId] ??= []).push(data.event.frame.index)
+            window.seenFrames[data.event.assetId] ??= []
+            window.seenFrames[data.event.assetId].push(data.event.frame.index)
           }
         })
       }

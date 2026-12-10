@@ -1,10 +1,9 @@
 /** 在 Chromium 的真实 IndexedDB 中验证项目隔离、素材累积、人工优先、空间与 Wiki 手账交换。 */
 import { assert } from 'vitest'
-import { test, serve } from '../browser-fixtures.ts'
-
 import type { Catalog } from '../../src/catalog'
 import type { AssetMeta, ProjectSummary } from '../../src/projects/types'
 import type { TaskSettings } from '../../src/tasks/settings'
+import { serve, test } from '../browser-fixtures.ts'
 
 /** 同一页面中跨配额测试阶段共享的项目和素材。 */
 declare const window: Window & {

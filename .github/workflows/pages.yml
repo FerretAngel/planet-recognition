@@ -22,12 +22,13 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "22"
           cache: pnpm
       - id: pages
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
       - run: pnpm install --frozen-lockfile
+      - run: pnpm check
       - run: pnpm test:unit
       - run: pnpm exec playwright-core install --with-deps chromium
       - run: pnpm test:browser

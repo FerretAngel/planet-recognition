@@ -1,9 +1,10 @@
 /** 对正式构建执行跨视频与截图的项目识别、人工覆盖、备份恢复及主题验收。 */
-import { assert } from 'vitest'
+
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test, previewSite } from '../browser-fixtures.ts'
+import { assert } from 'vitest'
+import { previewSite, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 /** 该验收页面用于释放模拟故障的控制标志。 */
@@ -207,9 +208,6 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     await card(2010028).getByRole('button', { name: '取消收集' }).click()
     await card(2010028).getByRole('button', { name: '收集', exact: true }).waitFor()
     await page.evaluate(() => window.releaseRecognition())
-    await page.waitForFunction(() =>
-      Array.from(document.querySelectorAll('button')).some((b) => b.textContent === '导出' && !b.disabled),
-    )
 
     /** 从正式界面取得已写入本地的 JSON 下载。
      * @param {string} name 用户操作按钮。
@@ -225,7 +223,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
         li.textContent.includes('已完成'),
       ),
     )
-    const backup = JSON.parse((await download('导出')).toString('utf8'))
+    const backup = JSON.parse((await download('导出数据')).toString('utf8'))
     assert.strictEqual(backup.version, 4)
     assert(backup.collected.furniture.includes('1101') && !backup.collected.cooking?.includes('2110028'))
     await card(2010028).getByRole('button', { name: '结果' }).click()
@@ -235,7 +233,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     assert(await previousResult.isDisabled())
     const sourceNames = new Set()
     const persistentCanvas = await evidence.locator('canvas').elementHandle()
-    do {
+    for (;;) {
       await evidence.locator('figure[aria-busy="false"]').waitFor()
       assert(await persistentCanvas.evaluate((node) => node.isConnected))
       await evidence.locator('canvas').waitFor()
@@ -243,7 +241,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
       sourceNames.add(await evidence.locator('figcaption strong').innerText())
       if (await nextResult.isDisabled()) break
       await nextResult.click()
-    } while (true)
+    }
     assert.deepEqual([...sourceNames].sort(), ['planet-ui-three.mp4', '同一菜肴截图.png'])
     assert.strictEqual(await evidence.getByRole('checkbox').count(), 0)
     await page.keyboard.press('Escape')

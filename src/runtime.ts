@@ -1,6 +1,7 @@
 /** 在调用线程初始化浏览器推理会话，每个识别 Worker 在任务期间持有一对会话。 */
 import { env, InferenceSession, Tensor } from 'onnxruntime-web/webgpu'
 import type { ModelResources } from './models'
+
 export { Tensor }
 
 /** Worker 可复用的检测与识别会话。 */
@@ -26,11 +27,12 @@ export interface OcrSessions {
 export async function createOcrSessions(models: ModelResources, preferGpu = true): Promise<OcrSessions> {
   env.wasm.numThreads = 1
   env.wasm.wasmPaths = {
-    wasm: new URL('../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm', import.meta.url).href,
+    wasm: new URL('../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm', import.meta.url)
+      .href,
   }
   const providers: OcrSessions['provider'][] = ['wasm']
   const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu
-  if (preferGpu && await gpu?.requestAdapter().catch(() => null)) providers.unshift('webgpu')
+  if (preferGpu && (await gpu?.requestAdapter().catch(() => null))) providers.unshift('webgpu')
   const failures: string[] = []
   for (const provider of providers) {
     let detection: InferenceSession | undefined
@@ -43,7 +45,10 @@ export async function createOcrSessions(models: ModelResources, preferGpu = true
       const recognition = await InferenceSession.create(models.recognition, options)
       const detector = detection
       return {
-        detection, recognition, dictionary: models.dictionary, provider,
+        detection,
+        recognition,
+        dictionary: models.dictionary,
+        provider,
         /** 释放图优化缓存、张量和设备资源。@returns {Promise<void>} 两个会话均已释放。 */
         async release() {
           await Promise.all([detector.release(), recognition.release()])
@@ -54,7 +59,11 @@ export async function createOcrSessions(models: ModelResources, preferGpu = true
       failures.push(`${provider}: ${String(error)}`)
     }
   }
-  if (failures.some(message => /failed to fetch|fetching.*failed|networkerror|loading.*wasm.*failed|HTTP status/i.test(message))) {
+  if (
+    failures.some((message) =>
+      /failed to fetch|fetching.*failed|networkerror|loading.*wasm.*failed|HTTP status/i.test(message),
+    )
+  ) {
     throw new TypeError('推理运行文件加载失败，请检查网络后重试。')
   }
   throw new Error(`设备无法运行 OCR 模型。\n${failures.join('\n')}`)

@@ -16,8 +16,13 @@ export type QueueAction = 'start' | 'pause' | 'stop'
  * @returns {boolean} 素材是否处于允许转换的状态。
  */
 export function canControl(asset: ProjectAsset, action: QueueAction): boolean {
-  if (action === 'start') return !asset.evidenceCleared && (asset.status === 'ready' || asset.status === 'paused')
-  return asset.status === 'queued' || asset.status === 'running' || (action === 'stop' && asset.status === 'paused')
+  if (action === 'start')
+    return !asset.evidenceCleared && (asset.status === 'ready' || asset.status === 'paused')
+  return (
+    asset.status === 'queued' ||
+    asset.status === 'running' ||
+    (action === 'stop' && asset.status === 'paused')
+  )
 }
 
 /** 一次已提交的单条或批量队列操作。 */
@@ -179,7 +184,9 @@ export interface StorageUsage {
 }
 
 /** 项目空间管理的一次清理目标。 */
-export type CleanupTarget = { kind: 'original'; assetId: string } | { kind: 'evidence' | 'automatic' | 'manual' }
+export type CleanupTarget =
+  | { kind: 'original'; assetId: string }
+  | { kind: 'evidence' | 'automatic' | 'manual' }
 
 /** 页面与项目数据 Worker 之间的请求。 */
 export type DataRequest =
@@ -192,8 +199,28 @@ export type DataRequest =
   | { op: 'cleanup'; id: string; target: CleanupTarget; revision: number }
   | { op: 'rename'; id: string; name: string }
   | { op: 'collect'; id: string; itemId: number; collected: boolean }
-  | { op: 'add'; id: string; file: File; kind: AssetKind; meta: AssetMeta; settings: TaskSettings; modelVersion: string }
-  | { op: 'progress'; id: string; assetId: string; status: AssetStatus; elapsedMs: number; frames: FrameEvidence[]; error?: string; claim: boolean; lease?: string; recover?: boolean; reportStatus?: boolean }
+  | {
+      op: 'add'
+      id: string
+      file: File
+      kind: AssetKind
+      meta: AssetMeta
+      settings: TaskSettings
+      modelVersion: string
+    }
+  | {
+      op: 'progress'
+      id: string
+      assetId: string
+      status: AssetStatus
+      elapsedMs: number
+      frames: FrameEvidence[]
+      error?: string
+      claim: boolean
+      lease?: string
+      recover?: boolean
+      reportStatus?: boolean
+    }
   | { op: 'reset'; id: string; assetId: string }
   | { op: 'relink'; id: string; assetId: string; file: File }
   | { op: 'export'; id: string }

@@ -1,6 +1,6 @@
 /** 用微型归档验证在线准备、离线修复、缓存复用和校验失败后的状态。 */
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { c as pack } from 'tar'

@@ -20,7 +20,7 @@ export interface WorkerActivity {
 /** 全应用共用的轻量任务快照。 */
 export interface BackgroundState {
   /** 当前正在执行的素材及其已完成帧数。 */
-  active?: {projectId: string; assetId: string; name: string; lease: string; progress: TaskProgress}
+  active?: { projectId: string; assetId: string; name: string; lease: string; progress: TaskProgress }
   /** 已分配的真实 Worker 及其当前工作。 */
   workers: WorkerActivity[]
   /** 当前执行素材之外的待处理素材数。 */
@@ -31,30 +31,37 @@ export interface BackgroundState {
 
 /** 单个正在浏览的项目所需的增量。 */
 export type ProjectEvent =
-  | {type: 'refresh'}
-  | {type: 'queue'; update: QueueUpdate}
-  | {type: 'frame'; assetId: string; frame: FrameEvidence}
-  | {type: 'saved'; assetId: string; summary: ProjectSummary; status: AssetStatus; elapsedMs: number; error?: string}
-  | {type: 'unsaved'; assetId: string; frames: FrameEvidence[]; error: string}
+  | { type: 'refresh' }
+  | { type: 'queue'; update: QueueUpdate }
+  | { type: 'frame'; assetId: string; frame: FrameEvidence }
+  | {
+      type: 'saved'
+      assetId: string
+      summary: ProjectSummary
+      status: AssetStatus
+      elapsedMs: number
+      error?: string
+    }
+  | { type: 'unsaved'; assetId: string; frames: FrameEvidence[]; error: string }
 
 /** 用户可对项目队列发出的指令。 */
 export type Command = 'wake' | 'retrySave'
 
 /** 页面发给唯一调度器的消息。 */
 export type Request =
-  | {type: 'initialize'}
-  | {type: 'data'; action: DataRequest}
-  | {type: 'command'; action: Command; projectId: string; assetId?: string}
-  | {type: 'control'; action: QueueAction; projectId: string; assetIds: string[]}
-  | {type: 'abandon'; projectId: string; assetId: string; lease: string; error: string}
-  | {type: 'budget'; limit: number}
-  | {type: 'watch'; projectId?: string; visible: boolean}
-  | {type: 'foreground' | 'ping'}
+  | { type: 'initialize' }
+  | { type: 'data'; action: DataRequest }
+  | { type: 'command'; action: Command; projectId: string; assetId?: string }
+  | { type: 'control'; action: QueueAction; projectId: string; assetIds: string[] }
+  | { type: 'abandon'; projectId: string; assetId: string; lease: string; error: string }
+  | { type: 'budget'; limit: number }
+  | { type: 'watch'; projectId?: string; visible: boolean }
+  | { type: 'foreground' | 'ping' }
 
 /** 调度器发送的消息，只有请求回应和初始化进展携带关联编号。 */
 export type Response =
-  | {type: 'reply'; id: number; result?: unknown; error?: string; incompatible?: boolean}
-  | {type: 'step'; id: number; message: string}
-  | {type: 'state'; state: BackgroundState}
-  | {type: 'summary'; summary: ProjectSummary}
-  | {type: 'project'; projectId: string; event: ProjectEvent}
+  | { type: 'reply'; id: number; result?: unknown; error?: string; incompatible?: boolean }
+  | { type: 'step'; id: number; message: string }
+  | { type: 'state'; state: BackgroundState }
+  | { type: 'summary'; summary: ProjectSummary }
+  | { type: 'project'; projectId: string; event: ProjectEvent }

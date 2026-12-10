@@ -1,14 +1,14 @@
 /** 通过正式 Worker 池完成整段录屏，对照独立的首帧人工期望并检查暂停/继续。 */
-import { assert } from 'vitest'
-import { open, readFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
-import { test, serve } from '../browser-fixtures.ts'
-import { expectedPath, recordingPath } from '../recording.ts'
 
+import { createHash } from 'node:crypto'
+import { open, readFile } from 'node:fs/promises'
+import { assert } from 'vitest'
 import type { Catalog } from '../../src/catalog'
 import type { FrameEvidence } from '../../src/recognition/types'
 import type { TaskSettings } from '../../src/tasks/settings'
+import { serve, test } from '../browser-fixtures.ts'
 import type { RecordingExpectation } from '../recording.ts'
+import { expectedPath, recordingPath } from '../recording.ts'
 
 declare const window: Window & {
   measuredTask: { frames: FrameEvidence[]; catalog: Catalog; settings: TaskSettings }

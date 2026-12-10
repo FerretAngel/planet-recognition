@@ -1,13 +1,22 @@
 /** 在独立线程事务中保存项目和每个素材的增量证据，并交换 Wiki 手账。 */
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+
 import { sha256 } from '@noble/hashes/sha2.js'
-import { loadCatalog, type Catalog } from '../catalog'
+import { type DBSchema, type IDBPDatabase, openDB } from 'idb'
+import { type Catalog, loadCatalog } from '../catalog'
 import type { ModelResources } from '../models'
 import type { FrameEvidence } from '../recognition/types'
 import { deriveResults } from '../tasks/results'
-import { journalIds, makeJournal, readJournal, type Journal, type ImportPreview } from './journal'
-import { canControl, type QueueUpdate, type ProgressReceipt } from './types'
-import type { CollectionOverrides, DataRequest, LoadedAsset, LoadedProject, ProjectAsset, ProjectSummary, StorageUsage } from './types'
+import { type ImportPreview, type Journal, journalIds, makeJournal, readJournal } from './journal'
+import type {
+  CollectionOverrides,
+  DataRequest,
+  LoadedAsset,
+  LoadedProject,
+  ProjectAsset,
+  ProjectSummary,
+  StorageUsage,
+} from './types'
+import { canControl, type ProgressReceipt, type QueueUpdate } from './types'
 import { validateAsset, validateCatalog, validateFrames } from './validate'
 
 /** 独立于任何识别素材的项目元信息。 */
@@ -68,13 +77,17 @@ interface ProjectsDB extends DBSchema {
  * @param {unknown} value 可序列化的数据。
  * @returns {Blob} UTF-8 JSON。
  */
-function jsonBlob(value: unknown): Blob { return new Blob([JSON.stringify(value)], { type: 'application/json' }) }
+function jsonBlob(value: unknown): Blob {
+  return new Blob([JSON.stringify(value)], { type: 'application/json' })
+}
 
 /** 构造复合主键的项目或素材前缀范围。
  * @param {string[]} prefix 项目标识和可选的素材标识。
  * @returns {IDBKeyRange} 匹配后缀为字符串或数字的所有记录。
  */
-function range(...prefix: string[]): IDBKeyRange { return IDBKeyRange.bound(prefix, [...prefix, []]) }
+function range(...prefix: string[]): IDBKeyRange {
+  return IDBKeyRange.bound(prefix, [...prefix, []])
+}
 
 /** 分块校验图片或视频，避免大文件完整载入内存。
  * @param {Blob} blob 原始文件。
@@ -88,7 +101,7 @@ async function hashOriginal(blob: Blob, onProgress?: () => void): Promise<string
     hash.update(new Uint8Array(await blob.slice(offset, offset + chunk).arrayBuffer()))
     if ((offset + chunk) % (32 * 1024 ** 2) === 0) onProgress?.()
   }
-  return Array.from(hash.digest(), byte => byte.toString(16).padStart(2, '0')).join('')
+  return Array.from(hash.digest(), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 /** 读出项目固定的快照，支持跨设备导入时附带的图鉴。
@@ -100,7 +113,7 @@ async function catalogFor(db: IDBPDatabase<ProjectsDB>, sha: string): Promise<Ca
   const portable = await db.get('catalogs', sha)
   if (!portable) return loadCatalog(sha)
   // 旧备份的图鉴仍固定到原 Wiki 提交，同一提交可采用补全了分组标题的本地快照。
-  if ((portable.revision ?? 1) < 3) return await installedCatalog(portable) ?? portable
+  if ((portable.revision ?? 1) < 3) return (await installedCatalog(portable)) ?? portable
   return portable
 }
 
@@ -135,7 +148,14 @@ function collectedIds(overrides: CollectionOverrides, assets: AssetRecord[]): Se
  */
 function summarize(project: ProjectRecord, assets: AssetRecord[]): ProjectSummary {
   const manual = jsonBlob(project.overrides).size - 2
-  const bytes = { originals: 0, evidence: 0, automatic: 0, manual, metadata: jsonBlob(project).size - manual, total: 0 }
+  const bytes = {
+    originals: 0,
+    evidence: 0,
+    automatic: 0,
+    manual,
+    metadata: jsonBlob(project).size - manual,
+    total: 0,
+  }
   for (const record of assets) {
     bytes.originals += record.originalBytes
     bytes.evidence += record.evidenceBytes
@@ -145,7 +165,12 @@ function summarize(project: ProjectRecord, assets: AssetRecord[]): ProjectSummar
   }
   bytes.total = bytes.originals + bytes.evidence + bytes.metadata + bytes.automatic + bytes.manual
   const { overrides: _overrides, journal: _journal, ...summary } = project
-  return { ...summary, collectedCount: collectedIds(project.overrides, assets).size, assetCount: assets.length, bytes }
+  return {
+    ...summary,
+    collectedCount: collectedIds(project.overrides, assets).size,
+    assetCount: assets.length,
+    bytes,
+  }
 }
 
 /** 使用同一版本的时间和本地格式初始命名。
@@ -156,9 +181,21 @@ function summarize(project: ProjectRecord, assets: AssetRecord[]): ProjectSummar
 function newProject(catalogSha: string, name?: string): ProjectRecord {
   const createdAt = Date.now()
   const date = new Date(createdAt)
-  const [month, day, hour, minute] = [date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()].map(n => String(n).padStart(2,'0'))
-  return { id: crypto.randomUUID(), name: name ?? `${date.getFullYear()}-${month}-${day} ${hour}:${minute}`,
-    createdAt, updatedAt: createdAt, revision: 1, catalogSha, overrides: {} }
+  const [month, day, hour, minute] = [
+    date.getMonth() + 1,
+    date.getDate(),
+    date.getHours(),
+    date.getMinutes(),
+  ].map((n) => String(n).padStart(2, '0'))
+  return {
+    id: crypto.randomUUID(),
+    name: name ?? `${date.getFullYear()}-${month}-${day} ${hour}:${minute}`,
+    createdAt,
+    updatedAt: createdAt,
+    revision: 1,
+    catalogSha,
+    overrides: {},
+  }
 }
 
 /** 从首页恢复项目，仅在库为空时创建初始项目。检查和创建共享写事务，多个标签页会依次执行。
@@ -167,11 +204,16 @@ function newProject(catalogSha: string, name?: string): ProjectRecord {
  * @param {string|null} lastId 最近一次成功打开的项目 ID。
  * @returns {Promise<string>} 首页应打开的项目 ID。
  */
-async function homeProject(db: IDBPDatabase<ProjectsDB>, catalogSha: string, lastId: string | null): Promise<string> {
+async function homeProject(
+  db: IDBPDatabase<ProjectsDB>,
+  catalogSha: string,
+  lastId: string | null,
+): Promise<string> {
   const tx = db.transaction('projects', 'readwrite')
-  if (lastId && await tx.store.getKey(lastId)) return lastId
+  if (lastId && (await tx.store.getKey(lastId))) return lastId
   const projects = await tx.store.getAll()
-  if (projects.length) return projects.reduce((latest, row) => row.updatedAt > latest.updatedAt ? row : latest).id
+  if (projects.length)
+    return projects.reduce((latest, row) => (row.updatedAt > latest.updatedAt ? row : latest)).id
 
   const initial = newProject(catalogSha, '初始项目')
   await Promise.all([tx.store.add(initial), tx.done])
@@ -185,16 +227,17 @@ async function homeProject(db: IDBPDatabase<ProjectsDB>, catalogSha: string, las
  * @returns {Promise<LoadedProject>} 含项目内每个素材的独立证据列表。
  */
 async function load(db: IDBPDatabase<ProjectsDB>, id: string, originals: boolean): Promise<LoadedProject> {
-  const tx = db.transaction(['projects','assets','frames','originals'])
+  const tx = db.transaction(['projects', 'assets', 'frames', 'originals'])
   const [project, records] = await Promise.all([
-    tx.objectStore('projects').get(id).then(requireProject), tx.objectStore('assets').getAll(range(id)),
+    tx.objectStore('projects').get(id).then(requireProject),
+    tx.objectStore('assets').getAll(range(id)),
   ])
-  records.sort((a,b) => a.asset.createdAt - b.asset.createdAt || a.asset.id.localeCompare(b.asset.id))
-  const stored = await Promise.all(records.map(record => readAsset(tx, record, originals)))
+  records.sort((a, b) => a.asset.createdAt - b.asset.createdAt || a.asset.id.localeCompare(b.asset.id))
+  const stored = await Promise.all(records.map((record) => readAsset(tx, record, originals)))
   const assets: LoadedAsset[] = []
   for (const source of stored) assets.push(await decodeAsset(source))
   const catalog = await catalogFor(db, project.catalogSha)
-  return { summary: summarize(project,records), overrides: project.overrides, catalog, assets }
+  return { summary: summarize(project, records), overrides: project.overrides, catalog, assets }
 }
 
 /** 同一事务中读取的素材记录和文件句柄。 */
@@ -214,8 +257,9 @@ interface StoredAsset {
  * @returns {Promise<StoredAsset>} 尚未解析帧 JSON 的素材。
  */
 async function readAsset(
-  tx: import('idb').IDBPTransaction<ProjectsDB, ['projects','assets','frames','originals'], 'readonly'>,
-  record: AssetRecord, originals: boolean,
+  tx: import('idb').IDBPTransaction<ProjectsDB, ['projects', 'assets', 'frames', 'originals'], 'readonly'>,
+  record: AssetRecord,
+  originals: boolean,
 ): Promise<StoredAsset> {
   const key: [string, string] = [record.projectId, record.asset.id]
   const [blobs, original] = await Promise.all([
@@ -232,7 +276,7 @@ async function readAsset(
 async function decodeAsset({ record, blobs, original }: StoredAsset): Promise<LoadedAsset> {
   const frames: FrameEvidence[] = []
   for (let i = 0; i < blobs.length; i += 128) {
-    frames.push(...await Promise.all(blobs.slice(i,i+128).map(blob => blob.text().then(JSON.parse))))
+    frames.push(...(await Promise.all(blobs.slice(i, i + 128).map((blob) => blob.text().then(JSON.parse)))))
   }
   return { ...record.asset, automaticIds: record.automaticIds, original, frames }
 }
@@ -244,7 +288,9 @@ async function decodeAsset({ record, blobs, original }: StoredAsset): Promise<Lo
  * @returns {number[]} 本批自动收集到的 ID。
  */
 function automaticIds(frames: FrameEvidence[], catalog: Catalog, asset: ProjectAsset): number[] {
-  return deriveResults(frames, catalog, asset.settings).flatMap(card => card.lit && card.itemId !== null ? [card.itemId] : [])
+  return deriveResults(frames, catalog, asset.settings).flatMap((card) =>
+    card.lit && card.itemId !== null ? [card.itemId] : [],
+  )
 }
 
 /** 记录一次修改并返回同一事务完成后的统计，避免回包包含其他事务的时点。
@@ -255,19 +301,27 @@ function automaticIds(frames: FrameEvidence[], catalog: Catalog, asset: ProjectA
 async function finish(tx: ProjectTransaction, project: ProjectRecord): Promise<ProjectSummary> {
   project.updatedAt = Date.now()
   project.revision++
-  const [, assets] = await Promise.all([tx.objectStore('projects').put(project),tx.objectStore('assets').getAll(range(project.id)),tx.done])
+  const [, assets] = await Promise.all([
+    tx.objectStore('projects').put(project),
+    tx.objectStore('assets').getAll(range(project.id)),
+    tx.done,
+  ])
   return summarize(project, assets)
 }
 
 /** 修改项目、素材、证据和原件的事务。 */
-type ProjectTransaction = import('idb').IDBPTransaction<ProjectsDB, ['projects','assets','frames','originals'], 'readwrite'>
+type ProjectTransaction = import('idb').IDBPTransaction<
+  ProjectsDB,
+  ['projects', 'assets', 'frames', 'originals'],
+  'readwrite'
+>
 
 /** 以统一的事务顺序访问项目相关的数据，避免跨标签的修改丢失。
  * @param {IDBPDatabase<ProjectsDB>} db 项目库。
  * @returns {ProjectTransaction} 可操作原件和进度的项目事务。
  */
 function editProject(db: IDBPDatabase<ProjectsDB>): ProjectTransaction {
-  return db.transaction(['projects','assets','frames','originals'], 'readwrite')
+  return db.transaction(['projects', 'assets', 'frames', 'originals'], 'readwrite')
 }
 
 /** 在同一个写事务中分配全局队尾位置，避免同毫秒操作或系统时钟回拨改变顺序。
@@ -276,8 +330,13 @@ function editProject(db: IDBPDatabase<ProjectsDB>): ProjectTransaction {
  */
 async function queueTail(tx: ProjectTransaction): Promise<number> {
   const records = await tx.objectStore('assets').getAll()
-  return records.reduce((tail, record) => record.asset.status === 'queued' || record.asset.status === 'running'
-    ? Math.max(tail, (record.queuedAt ?? record.asset.createdAt) + 1) : tail, Date.now())
+  return records.reduce(
+    (tail, record) =>
+      record.asset.status === 'queued' || record.asset.status === 'running'
+        ? Math.max(tail, (record.queuedAt ?? record.asset.createdAt) + 1)
+        : tail,
+    Date.now(),
+  )
 }
 
 /** 在已存在的项目上提交一个增量请求。
@@ -286,11 +345,20 @@ async function queueTail(tx: ProjectTransaction): Promise<number> {
  * @param {Function} [onProgress] 原片校验的进度通知。
  * @returns {Promise<ProjectSummary | ProjectAsset | QueueUpdate | ProgressReceipt | null>} 修改后的统计或新素材记录。
  */
-async function mutate(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,{ op:'rename'|'collect'|'add'|'reset'|'relink'|'progress'|'cleanup'|'control' }>, onProgress?: () => void): Promise<ProjectSummary | ProjectAsset | QueueUpdate | ProgressReceipt | null> {
+async function mutate(
+  db: IDBPDatabase<ProjectsDB>,
+  action: Extract<
+    DataRequest,
+    { op: 'rename' | 'collect' | 'add' | 'reset' | 'relink' | 'progress' | 'cleanup' | 'control' }
+  >,
+  onProgress?: () => void,
+): Promise<ProjectSummary | ProjectAsset | QueueUpdate | ProgressReceipt | null> {
   // 哈希、读取共享库以及帧数据解析均在写事务之前完成。
-  const before = requireProject(await db.get('projects',action.id))
-  const catalog = (action.op === 'collect' || action.op === 'progress') ? await catalogFor(db,before.catalogSha) : undefined
-  const digest = (action.op === 'add' || action.op === 'relink') ? await hashOriginal(action.file, onProgress) : undefined
+  const before = requireProject(await db.get('projects', action.id))
+  const catalog =
+    action.op === 'collect' || action.op === 'progress' ? await catalogFor(db, before.catalogSha) : undefined
+  const digest =
+    action.op === 'add' || action.op === 'relink' ? await hashOriginal(action.file, onProgress) : undefined
   const tx = editProject(db)
   try {
     const project = requireProject(await tx.objectStore('projects').get(action.id))
@@ -298,12 +366,13 @@ async function mutate(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,
       const name = action.name.trim()
       if (!name) throw new Error('项目名称不能为空')
       project.name = name
-      return await finish(tx,project)
+      return await finish(tx, project)
     }
     if (action.op === 'collect') {
-      if (typeof action.collected !== 'boolean' || !catalog!.items.some(item => item.id === action.itemId)) throw new Error('图鉴不属于本项目')
+      if (typeof action.collected !== 'boolean' || !catalog!.items.some((item) => item.id === action.itemId))
+        throw new Error('图鉴不属于本项目')
       project.overrides[String(action.itemId)] = action.collected
-      return await finish(tx,project)
+      return await finish(tx, project)
     }
     const assets = tx.objectStore('assets')
     const originals = tx.objectStore('originals')
@@ -314,9 +383,9 @@ async function mutate(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,
       const interrupts: string[] = []
       let position = status === 'queued' ? await queueTail(tx) : 0
       for (const assetId of new Set(action.assetIds)) {
-        const key: [string,string] = [project.id,assetId]
+        const key: [string, string] = [project.id, assetId]
         const record = await assets.get(key)
-        if (!record || !canControl(record.asset,action.action)) continue
+        if (!record || !canControl(record.asset, action.action)) continue
         if (status === 'queued') {
           if (!record.originalBytes) continue
           record.queuedAt = position++
@@ -325,18 +394,19 @@ async function mutate(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,
           interrupts.push(record.lease)
         }
         record.asset.status = status
-        await assets.put(record,key)
+        await assets.put(record, key)
         assetIds.push(assetId)
       }
-      return {summary:await finish(tx,project), status, assetIds, interrupts}
+      return { summary: await finish(tx, project), status, assetIds, interrupts }
     }
     if (action.op === 'cleanup') {
       if (project.revision !== action.revision) throw new Error('项目已更新，请刷新页面后重新确认。')
       const records = await assets.getAll(range(project.id))
-      if (records.some(r => r.asset.status === 'running')) throw new Error('项目有进行中的识别，请先停止该任务。')
+      if (records.some((r) => r.asset.status === 'running'))
+        throw new Error('项目有进行中的识别，请先停止该任务。')
       const target = action.target
       if (target.kind === 'original') {
-        const record = records.find(r => r.asset.id === target.assetId)
+        const record = records.find((r) => r.asset.id === target.assetId)
         if (!record) throw new Error('项目中找不到该素材')
         const key: [string, string] = [project.id, target.assetId]
         await originals.delete(key)
@@ -354,66 +424,105 @@ async function mutate(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,
           await assets.put(record, [project.id, record.asset.id])
         }
       }
-      return await finish(tx,project)
+      return await finish(tx, project)
     }
     if (action.op === 'add') {
-      const asset: ProjectAsset = { ...action.meta, id: crypto.randomUUID(), kind: action.kind,
-        name: action.file.name, type: action.file.type, size: action.file.size, sha256: digest!, createdAt: Date.now(),
-        status: 'ready', frameCount: 0, elapsedMs: 0, settings: action.settings, modelVersion: action.modelVersion }
+      const asset: ProjectAsset = {
+        ...action.meta,
+        id: crypto.randomUUID(),
+        kind: action.kind,
+        name: action.file.name,
+        type: action.file.type,
+        size: action.file.size,
+        sha256: digest!,
+        createdAt: Date.now(),
+        status: 'ready',
+        frameCount: 0,
+        elapsedMs: 0,
+        settings: action.settings,
+        modelVersion: action.modelVersion,
+      }
       validateAsset(asset)
-      await Promise.all([originals.add(action.file,[project.id,asset.id]), assets.add({projectId:project.id, asset, automaticIds:[],
-        evidenceBytes:0, originalBytes:action.file.size},[project.id,asset.id])])
-      await finish(tx,project)
+      await Promise.all([
+        originals.add(action.file, [project.id, asset.id]),
+        assets.add(
+          {
+            projectId: project.id,
+            asset,
+            automaticIds: [],
+            evidenceBytes: 0,
+            originalBytes: action.file.size,
+          },
+          [project.id, asset.id],
+        ),
+      ])
+      await finish(tx, project)
       return asset
     }
-    const key: [string,string] = [project.id,action.assetId]
+    const key: [string, string] = [project.id, action.assetId]
     const record = await assets.get(key)
     if (!record) throw new Error('项目中找不到该素材')
     const asset = record.asset
     if (action.op === 'relink') {
-      if (action.file.size !== asset.size || digest !== asset.sha256) throw new Error('所选文件与原始素材不一致')
-      await originals.put(action.file,key)
+      if (action.file.size !== asset.size || digest !== asset.sha256)
+        throw new Error('所选文件与原始素材不一致')
+      await originals.put(action.file, key)
       record.originalBytes = action.file.size
     } else if (action.op === 'reset') {
-      if (!['stopped','error'].includes(asset.status) && !(asset.status === 'paused' && asset.evidenceCleared)) throw new Error('素材当前无法重新识别。')
-      if (!await originals.count(key)) throw new Error('重新识别前请先关联原始素材')
+      if (
+        !['stopped', 'error'].includes(asset.status) &&
+        !(asset.status === 'paused' && asset.evidenceCleared)
+      )
+        throw new Error('素材当前无法重新识别。')
+      if (!(await originals.count(key))) throw new Error('重新识别前请先关联原始素材')
       await frames.delete(range(...key))
       record.queuedAt = await queueTail(tx)
       delete record.interrupted
-      asset.status = 'queued'; asset.frameCount = 0; asset.elapsedMs = 0
+      asset.status = 'queued'
+      asset.frameCount = 0
+      asset.elapsedMs = 0
       delete asset.error
       delete asset.evidenceCleared
       delete record.lease
-      record.evidenceBytes = 0; record.automaticIds = []
+      record.evidenceBytes = 0
+      record.automaticIds = []
     } else {
       if (asset.evidenceCleared) throw new Error('该素材的证据已被清理，请重新开始识别。')
       if (action.claim) {
         // 只有持有该素材跨页锁的调度器才可接管中断的 running 状态。
         const eligible = asset.status === 'queued' || (asset.status === 'running' && action.recover)
-        if (!eligible || action.status !== 'running' || !await originals.count(key)) {
-          if (action.reportStatus) { await tx.done; return null }
+        if (!eligible || action.status !== 'running' || !(await originals.count(key))) {
+          if (action.reportStatus) {
+            await tx.done
+            return null
+          }
           throw new Error('素材暂时无法领取或已在其他页面运行')
         }
         delete record.interrupted
         record.lease = action.lease
       } else if (action.lease !== record.lease) throw new Error('素材识别已在其他页面重新开始')
-      if (!record.interrupted && ['finished','error','stopped'].includes(asset.status) && asset.status !== action.status) throw new Error('素材已经结束，请重新打开项目')
-      const ids = new Set(catalog!.items.map(item => item.id))
-      validateFrames(action.frames,ids,asset)
+      if (
+        !record.interrupted &&
+        ['finished', 'error', 'stopped'].includes(asset.status) &&
+        asset.status !== action.status
+      )
+        throw new Error('素材已经结束，请重新打开项目')
+      const ids = new Set(catalog!.items.map((item) => item.id))
+      validateFrames(action.frames, ids, asset)
       const fresh: FrameEvidence[] = []
       // 仅首次出现的源帧增加计数；重复提交不会重复占用或生成两份证据。
-      const seen = await Promise.all(action.frames.map(frame => frames.count([...key,frame.index])))
+      const seen = await Promise.all(action.frames.map((frame) => frames.count([...key, frame.index])))
       const writes = []
-      for (const [i,frame] of action.frames.entries()) {
+      for (const [i, frame] of action.frames.entries()) {
         if (seen[i]) continue
         const blob = jsonBlob(frame)
-        writes.push(frames.add(blob,[...key,frame.index]))
+        writes.push(frames.add(blob, [...key, frame.index]))
         record.evidenceBytes += blob.size
         fresh.push(frame)
       }
       await Promise.all(writes)
-      record.automaticIds = [...new Set([...record.automaticIds, ...automaticIds(fresh,catalog!,asset)])]
-      asset.elapsedMs = Math.max(action.elapsedMs,asset.elapsedMs)
+      record.automaticIds = [...new Set([...record.automaticIds, ...automaticIds(fresh, catalog!, asset)])]
+      asset.elapsedMs = Math.max(action.elapsedMs, asset.elapsedMs)
       asset.frameCount += fresh.length
       if (!record.interrupted) asset.status = action.status
       else if (action.status !== 'running') {
@@ -424,16 +533,20 @@ async function mutate(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,
       else delete asset.error
       validateAsset(asset)
       if (asset.status === 'finished') {
-        const last = await frames.openKeyCursor(range(...key),'prev')
+        const last = await frames.openKeyCursor(range(...key), 'prev')
         if (!last || last.key[2] + 1 !== asset.frameCount) throw new Error('已完成素材的帧号不连续')
       }
     }
-    await assets.put(record,key)
-    const summary = await finish(tx,project)
-    return action.op === 'progress' && action.reportStatus ? {summary,status:asset.status} : summary
+    await assets.put(record, key)
+    const summary = await finish(tx, project)
+    return action.op === 'progress' && action.reportStatus ? { summary, status: asset.status } : summary
   } catch (error) {
     // 即使先前已有部分写入，业务校验失败也要整体回滚。
-    try { tx.abort() } catch { /* 浏览器已自动终止的事务无需再次中止。 */ }
+    try {
+      tx.abort()
+    } catch {
+      /* 浏览器已自动终止的事务无需再次中止。 */
+    }
     await tx.done.catch(() => undefined)
     throw error
   }
@@ -443,10 +556,12 @@ async function mutate(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,
  * @returns {Promise<IDBPDatabase>} 可以读取已安装版本及共享资源大小的数据库。
  */
 function wikiDB() {
-  return openDB('planet-project-catalog', 1, { upgrade(database) {
-    database.createObjectStore('versions', { keyPath:'sha' })
-    database.createObjectStore('settings')
-  } })
+  return openDB('planet-project-catalog', 1, {
+    upgrade(database) {
+      database.createObjectStore('versions', { keyPath: 'sha' })
+      database.createObjectStore('settings')
+    },
+  })
 }
 
 /** 优先复用本机已经安装的同一版本，导入独立快照时单独持久化一次。
@@ -455,7 +570,11 @@ function wikiDB() {
  */
 async function installedCatalog(incoming: Catalog): Promise<Catalog | undefined> {
   const wiki = await wikiDB()
-  try { return await wiki.get('versions',incoming.sha) } finally { wiki.close() }
+  try {
+    return await wiki.get('versions', incoming.sha)
+  } finally {
+    wiki.close()
+  }
 }
 
 /** 创建独立的空项目，固定创建时的词库。
@@ -466,13 +585,13 @@ async function installedCatalog(incoming: Catalog): Promise<Catalog | undefined>
 async function create(db: IDBPDatabase<ProjectsDB>, incoming: Catalog): Promise<ProjectSummary> {
   validateCatalog(incoming)
   const installed = await installedCatalog(incoming)
-  const catalog = installed ?? await db.get('catalogs',incoming.sha) ?? incoming
+  const catalog = installed ?? (await db.get('catalogs', incoming.sha)) ?? incoming
   const project = newProject(catalog.sha)
-  const tx = db.transaction(['projects','catalogs'],'readwrite')
+  const tx = db.transaction(['projects', 'catalogs'], 'readwrite')
   await tx.objectStore('projects').add(project)
-  if (!installed) await tx.objectStore('catalogs').put(catalog,catalog.sha)
+  if (!installed) await tx.objectStore('catalogs').put(catalog, catalog.sha)
   await tx.done
-  return summarize(project,[])
+  return summarize(project, [])
 }
 
 /** 预览或原子应用 Wiki 手账，素材、自动识别结果与证据由独立存储维护。
@@ -480,22 +599,34 @@ async function create(db: IDBPDatabase<ProjectsDB>, incoming: Catalog): Promise<
  * @param {DataRequest} action 导入文件以及确认时的项目版本。
  * @returns {Promise<ImportPreview|ProjectSummary>} 差异预览或应用后的项目摘要。
  */
-async function restoreJournal(db: IDBPDatabase<ProjectsDB>, action: Extract<DataRequest,{op:'import'|'previewImport'}>): Promise<ImportPreview|ProjectSummary> {
-  const {journal,version} = await readJournal(action.file)
-  const before = requireProject(await db.get('projects',action.id))
-  const incoming = journalIds(journal,await catalogFor(db,before.catalogSha))
+async function restoreJournal(
+  db: IDBPDatabase<ProjectsDB>,
+  action: Extract<DataRequest, { op: 'import' | 'previewImport' }>,
+): Promise<ImportPreview | ProjectSummary> {
+  const { journal, version } = await readJournal(action.file)
+  const before = requireProject(await db.get('projects', action.id))
+  const incoming = journalIds(journal, await catalogFor(db, before.catalogSha))
   // 预览与确认使用同一种比较。写事务重新读取项目，避免覆盖同时提交的人工修改。
-  const tx = db.transaction(['projects','assets'],action.op === 'import' ? 'readwrite' : 'readonly')
-  const [project,records] = await Promise.all([tx.objectStore('projects').get(action.id).then(requireProject),
-    tx.objectStore('assets').getAll(range(action.id))])
-  const current = collectedIds(project.overrides,records)
-  const removed = [...current].filter(id => !incoming.has(id))
+  const tx = db.transaction(['projects', 'assets'], action.op === 'import' ? 'readwrite' : 'readonly')
+  const [project, records] = await Promise.all([
+    tx.objectStore('projects').get(action.id).then(requireProject),
+    tx.objectStore('assets').getAll(range(action.id)),
+  ])
+  const current = collectedIds(project.overrides, records)
+  const removed = [...current].filter((id) => !incoming.has(id))
   if (action.op === 'previewImport') {
-    return {revision:project.revision,version,dataVersion:journal.dataVersion,total:incoming.size,
-      added:[...incoming].filter(id => !current.has(id)).length,removed:removed.length}
+    return {
+      revision: project.revision,
+      version,
+      dataVersion: journal.dataVersion,
+      total: incoming.size,
+      added: [...incoming].filter((id) => !current.has(id)).length,
+      removed: removed.length,
+    }
   }
   const store = tx.objectStore('projects')
-  if (!store.put || project.revision !== action.revision) throw new Error('项目已更新，请重新选择手账文件并确认变化')
+  if (!store.put || project.revision !== action.revision)
+    throw new Error('项目已更新，请重新选择手账文件并确认变化')
   for (const id of incoming) project.overrides[id] = true
   for (const id of removed) project.overrides[id] = false
   project.journal = journal
@@ -503,7 +634,7 @@ async function restoreJournal(db: IDBPDatabase<ProjectsDB>, action: Extract<Data
   project.revision++
   await store.put(project)
   await tx.done
-  return summarize(project,records)
+  return summarize(project, records)
 }
 
 /** 统计实际保存的共享模型、图鉴与浏览器估算。
@@ -511,17 +642,37 @@ async function restoreJournal(db: IDBPDatabase<ProjectsDB>, action: Extract<Data
  * @returns {Promise<StorageUsage>} 共享资源逻辑大小和本源配额。
  */
 async function usage(db: IDBPDatabase<ProjectsDB>): Promise<StorageUsage> {
-  const modelDB = await openDB('planet-ocr-resources', 1, { upgrade(database) { database.createObjectStore('models') } })
+  const modelDB = await openDB('planet-ocr-resources', 1, {
+    upgrade(database) {
+      database.createObjectStore('models')
+    },
+  })
   const wiki = await wikiDB()
   try {
     const [models, catalogs, portable, estimate] = await Promise.all([
-      modelDB.getAll('models') as Promise<ModelResources[]>, wiki.getAll('versions'), db.getAll('catalogs'),
+      modelDB.getAll('models') as Promise<ModelResources[]>,
+      wiki.getAll('versions'),
+      db.getAll('catalogs'),
       navigator.storage?.estimate?.().catch(() => undefined),
     ])
-    return { models:models.reduce((sum,m) => sum + m.detection.byteLength + m.recognition.byteLength
-      + new Blob([m.detectionConfig,m.recognitionConfig]).size + jsonBlob(m.dictionary).size,0),
-      catalogs:[...catalogs,...portable].reduce((sum,c) => sum + jsonBlob(c).size,0), usage:estimate?.usage, quota:estimate?.quota }
-  } finally { modelDB.close(); wiki.close() }
+    return {
+      models: models.reduce(
+        (sum, m) =>
+          sum +
+          m.detection.byteLength +
+          m.recognition.byteLength +
+          new Blob([m.detectionConfig, m.recognitionConfig]).size +
+          jsonBlob(m.dictionary).size,
+        0,
+      ),
+      catalogs: [...catalogs, ...portable].reduce((sum, c) => sum + jsonBlob(c).size, 0),
+      usage: estimate?.usage,
+      quota: estimate?.quota,
+    }
+  } finally {
+    modelDB.close()
+    wiki.close()
+  }
 }
 
 /** 在调度线程执行独立的数据库请求，所有事务在返回前完成。
@@ -532,78 +683,127 @@ async function usage(db: IDBPDatabase<ProjectsDB>): Promise<StorageUsage> {
 export async function executeData<T = unknown>(action: DataRequest, onProgress?: () => void): Promise<T> {
   let db: IDBPDatabase<ProjectsDB> | undefined
   try {
-    db = await openDB<ProjectsDB>('planet-projects',1,{ upgrade(database) {
-      database.createObjectStore('projects',{keyPath:'id'})
-      for (const store of ['assets','originals','frames','catalogs'] as const) database.createObjectStore(store)
-    } })
+    db = await openDB<ProjectsDB>('planet-projects', 1, {
+      upgrade(database) {
+        database.createObjectStore('projects', { keyPath: 'id' })
+        for (const store of ['assets', 'originals', 'frames', 'catalogs'] as const)
+          database.createObjectStore(store)
+      },
+    })
     let result: unknown
     switch (action.op) {
-      case 'create': result = await create(db,action.catalog); break
-      case 'home': result = await homeProject(db,action.catalogSha,action.lastId); break
-      case 'cleanup': case 'rename': case 'collect': case 'add': case 'reset': case 'relink': case 'progress': case 'control':
-        result = await mutate(db,action,onProgress); break
+      case 'create':
+        result = await create(db, action.catalog)
+        break
+      case 'home':
+        result = await homeProject(db, action.catalogSha, action.lastId)
+        break
+      case 'cleanup':
+      case 'rename':
+      case 'collect':
+      case 'add':
+      case 'reset':
+      case 'relink':
+      case 'progress':
+      case 'control':
+        result = await mutate(db, action, onProgress)
+        break
       case 'queue': {
-        const tx = db.transaction(['assets','projects'])
-        const [records, projects] = await Promise.all([tx.objectStore('assets').getAll(),tx.objectStore('projects').getAll()])
-        const names = new Map(projects.map(project => [project.id,project.name]))
+        const tx = db.transaction(['assets', 'projects'])
+        const [records, projects] = await Promise.all([
+          tx.objectStore('assets').getAll(),
+          tx.objectStore('projects').getAll(),
+        ])
+        const names = new Map(projects.map((project) => [project.id, project.name]))
         result = records
-          .filter(record => record.originalBytes > 0 && (record.asset.status === 'queued' || record.asset.status === 'running'))
-          .map(({ projectId, asset, queuedAt }) => ({ projectId, projectName:names.get(projectId), assetId:asset.id,
-            name:asset.name, createdAt:queuedAt ?? asset.createdAt }))
+          .filter(
+            (record) =>
+              record.originalBytes > 0 &&
+              (record.asset.status === 'queued' || record.asset.status === 'running'),
+          )
+          .map(({ projectId, asset, queuedAt }) => ({
+            projectId,
+            projectName: names.get(projectId),
+            assetId: asset.id,
+            name: asset.name,
+            createdAt: queuedAt ?? asset.createdAt,
+          }))
           .sort((a, b) => a.createdAt - b.createdAt || a.assetId.localeCompare(b.assetId))
         break
       }
       case 'job': {
-        const tx = db.transaction(['projects','assets','frames','originals'])
+        const tx = db.transaction(['projects', 'assets', 'frames', 'originals'])
         const [project, record] = await Promise.all([
           tx.objectStore('projects').get(action.id).then(requireProject),
           tx.objectStore('assets').get([action.id, action.assetId]),
         ])
         if (!record) throw new Error('项目中找不到该素材')
-        const [asset, catalog] = await Promise.all([readAsset(tx, record, true).then(decodeAsset), catalogFor(db, project.catalogSha)])
+        const [asset, catalog] = await Promise.all([
+          readAsset(tx, record, true).then(decodeAsset),
+          catalogFor(db, project.catalogSha),
+        ])
         result = { asset, catalog }
         break
       }
-      case 'load': result = await load(db,action.id,true); break
-      case 'export': case 'summary': {
-        const tx = db.transaction(['projects','assets'])
-        const [project,records] = await Promise.all([tx.objectStore('projects').get(action.id).then(requireProject),
-          tx.objectStore('assets').getAll(range(action.id))])
+      case 'load':
+        result = await load(db, action.id, true)
+        break
+      case 'export':
+      case 'summary': {
+        const tx = db.transaction(['projects', 'assets'])
+        const [project, records] = await Promise.all([
+          tx.objectStore('projects').get(action.id).then(requireProject),
+          tx.objectStore('assets').getAll(range(action.id)),
+        ])
         if (action.op === 'export') {
           const ids = collectedIds(project.overrides, records)
           const catalog = await catalogFor(db, project.catalogSha)
-          result = jsonBlob(makeJournal(project.journal,catalog,ids))
+          result = jsonBlob(makeJournal(project.journal, catalog, ids))
         } else result = summarize(project, records)
         break
       }
       case 'list': {
-        const tx = db.transaction(['projects','assets'])
-        const [projects,assets] = await Promise.all([tx.objectStore('projects').getAll(),tx.objectStore('assets').getAll()])
-        const grouped = new Map<string,AssetRecord[]>()
+        const tx = db.transaction(['projects', 'assets'])
+        const [projects, assets] = await Promise.all([
+          tx.objectStore('projects').getAll(),
+          tx.objectStore('assets').getAll(),
+        ])
+        const grouped = new Map<string, AssetRecord[]>()
         for (const asset of assets) {
           const siblings = grouped.get(asset.projectId)
           if (siblings) siblings.push(asset)
-          else grouped.set(asset.projectId,[asset])
+          else grouped.set(asset.projectId, [asset])
         }
-        result = projects.map(project => summarize(project,grouped.get(project.id) ?? []))
-          .sort((a,b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+        result = projects
+          .map((project) => summarize(project, grouped.get(project.id) ?? []))
+          .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
         break
       }
-      case 'usage': result = await usage(db); break
+      case 'usage':
+        result = await usage(db)
+        break
       case 'delete': {
-        const tx = db.transaction(['projects','assets','originals','frames','catalogs'],'readwrite')
+        const tx = db.transaction(['projects', 'assets', 'originals', 'frames', 'catalogs'], 'readwrite')
         const project = requireProject(await tx.objectStore('projects').get(action.id))
         const records = await tx.objectStore('assets').getAll(range(action.id))
-        if (records.some(record => record.asset.status === 'running')) throw new Error('项目有进行中的识别，请先停止该任务。')
-        await Promise.all([tx.objectStore('projects').delete(action.id),
-          ...(['assets','frames','originals'] as const).map(store => tx.objectStore(store).delete(range(action.id)))])
-        if (!(await tx.objectStore('projects').getAll()).some(p => p.catalogSha === project.catalogSha)) {
+        if (records.some((record) => record.asset.status === 'running'))
+          throw new Error('项目有进行中的识别，请先停止该任务。')
+        await Promise.all([
+          tx.objectStore('projects').delete(action.id),
+          ...(['assets', 'frames', 'originals'] as const).map((store) =>
+            tx.objectStore(store).delete(range(action.id)),
+          ),
+        ])
+        if (!(await tx.objectStore('projects').getAll()).some((p) => p.catalogSha === project.catalogSha)) {
           await tx.objectStore('catalogs').delete(project.catalogSha)
         }
         await tx.done
         break
       }
-      case 'import': case 'previewImport': result = await restoreJournal(db,action); break
+      case 'import':
+      case 'previewImport':
+        result = await restoreJournal(db, action)
+        break
     }
     return result as T
   } catch (error) {
@@ -611,5 +811,7 @@ export async function executeData<T = unknown>(action: DataRequest, onProgress?:
       throw new Error('本地存储空间不足，请清理空间后重试')
     }
     throw error
-  } finally { db?.close() }
+  } finally {
+    db?.close()
+  }
 }

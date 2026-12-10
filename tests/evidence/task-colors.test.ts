@@ -1,13 +1,13 @@
 /** 从独立目录读取全部 OCR 证据，重放原片取色，核对直接推理输出并防止覆盖原始验收结果。 */
-import { assert } from 'vitest'
+
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { recognitionVersions, type EvidenceManifest } from './task-versions.ts'
-import { test, serve } from '../browser-fixtures.ts'
-import { expectedPath, recordingPath, type RecordingExpectation } from '../recording.ts'
-
+import { assert } from 'vitest'
 import type { FrameEvidence } from '../../src/recognition/types'
+import { serve, test } from '../browser-fixtures.ts'
+import { expectedPath, type RecordingExpectation, recordingPath } from '../recording.ts'
+import { type EvidenceManifest, recognitionVersions } from './task-versions.ts'
 
 test('重放全部取色并与直接推理的参考帧比较', async ({ browser }) => {
   const {

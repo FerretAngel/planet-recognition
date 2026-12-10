@@ -1,6 +1,6 @@
 /** 在真实 Chromium 中检查本地录屏逐帧读取、模型缓存和两段推理。 */
 import { assert } from 'vitest'
-import { test, serve } from '../browser-fixtures.ts'
+import { serve, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 test('解码录屏、加载模型并按时间戳回看原帧', async ({ browser }) => {

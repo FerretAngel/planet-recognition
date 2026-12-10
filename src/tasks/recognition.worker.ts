@@ -1,7 +1,7 @@
 /** 在识别线程中复用同一套模型，消费可转移的视频帧。 */
 import type { Catalog } from '../catalog'
-import { createOcrEngine, type OcrEngine } from './ocr-engine'
 import type { DecodedFrame } from '../video'
+import { createOcrEngine, type OcrEngine } from './ocr-engine'
 
 /** 主线程初始化或分发一帧的请求。 */
 type Request = {

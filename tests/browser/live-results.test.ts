@@ -1,12 +1,11 @@
 /** 在 Chromium 中交错项目人工收集、素材回包与数据库提交，核对实时视图和重新打开的结果。 */
 import { assert } from 'vitest'
-import { test, serve } from '../browser-fixtures.ts'
-
 import type { CatalogItem } from '../../src/catalog'
+import type { LoadedProject } from '../../src/projects/types'
 import type { FrameEvidence } from '../../src/recognition/types'
 import type { ProjectItemResult } from '../../src/tasks/results'
-import type { LoadedProject } from '../../src/projects/types'
 import type { useRecognitionSession } from '../../src/ui/useRecognitionSession'
+import { serve, test } from '../browser-fixtures.ts'
 
 /** 该测试页面由虚拟模块挂载的 React 会话及模拟 Worker 的消息通道。 */
 declare const window: Window & {

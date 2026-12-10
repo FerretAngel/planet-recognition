@@ -1,17 +1,17 @@
 /** 有执行时限的验收环境使用关键帧分段；按原始像素、时间戳及编号复核全段覆盖。 */
-import { assert, test } from 'vitest'
-import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createServer } from 'vite'
-import { recognitionVersions, type EvidenceManifest, type Segment } from './task-versions.ts'
-import { expectedPath, recordingPath } from '../recording.ts'
 
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { type Browser, chromium } from 'playwright-core'
 import type { ViteDevServer } from 'vite'
+import { createServer } from 'vite'
+import { assert, test } from 'vitest'
 import type { FrameEvidence } from '../../src/recognition/types'
 import type { RecordingExpectation } from '../recording.ts'
+import { expectedPath, recordingPath } from '../recording.ts'
+import { type EvidenceManifest, recognitionVersions, type Segment } from './task-versions.ts'
 
 declare const window: Window & { checkpointFrame(frame: FrameEvidence): Promise<void> }
 
@@ -61,7 +61,7 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
       server: { host: '127.0.0.1', port: 0, hmr: false },
       logLevel: 'warn',
     })
-    let browser
+    let browser: Browser | undefined
     try {
       await server.listen()
       browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
@@ -141,7 +141,13 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
     assert.strictEqual(offset, original.length)
     writeFileSync(
       manifest,
-      JSON.stringify({ sha256: fixture.sha256, recognitionHash, ocrHash, timestamps, parts } satisfies EvidenceManifest),
+      JSON.stringify({
+        sha256: fixture.sha256,
+        recognitionHash,
+        ocrHash,
+        timestamps,
+        parts,
+      } satisfies EvidenceManifest),
     )
     console.log('已核对原片及各分段所有解码帧的像素哈希', offset, parts)
   }
@@ -159,7 +165,7 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
     parts: Segment[],
     timestamps: number[],
   ) {
-    let browser
+    let browser: Browser | undefined
     try {
       browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--disable-gpu'] })
       const page = await browser.newPage()

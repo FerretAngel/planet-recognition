@@ -39,11 +39,13 @@ export const modelVersion = manifest.version
  */
 async function fetchVerified(path: string, expected: string): Promise<Uint8Array<ArrayBuffer>> {
   // 校验后的模型由 IndexedDB 缓存，首次并行打开时避免重复争写浏览器 HTTP 缓存。
-  const response = await fetch(`${import.meta.env.BASE_URL}models/${manifest.version}/${path}`, { cache: 'no-store' })
+  const response = await fetch(`${import.meta.env.BASE_URL}models/${manifest.version}/${path}`, {
+    cache: 'no-store',
+  })
   if (!response.ok) throw new Error(`模型文件下载失败（${response.status}）：${path}`)
   const buffer = await response.arrayBuffer()
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))
-  const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
+  const hash = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
   if (hash !== expected) throw new Error(`模型校验失败，请重新下载：${path}`)
   return new Uint8Array(buffer)
 }
@@ -55,7 +57,9 @@ async function fetchVerified(path: string, expected: string): Promise<Uint8Array
  */
 export async function loadModels(onProgress?: (progress: ResourceProgress) => void): Promise<ModelResources> {
   const database = await openDB('planet-ocr-resources', 1, {
-    upgrade(db) { db.createObjectStore('models') },
+    upgrade(db) {
+      db.createObjectStore('models')
+    },
   })
   try {
     const cached: ModelResources | undefined = await database.get('models', manifest.version)
@@ -76,7 +80,11 @@ export async function loadModels(onProgress?: (progress: ResourceProgress) => vo
     const decoder = new TextDecoder()
     const recognitionConfig = decoder.decode(files.get('rec/inference.yml')!)
     const characters: unknown = parse(recognitionConfig).PostProcess.character_dict
-    if (!Array.isArray(characters) || characters.length !== 18383 || characters.some(char => typeof char !== 'string')) {
+    if (
+      !Array.isArray(characters) ||
+      characters.length !== 18383 ||
+      characters.some((char) => typeof char !== 'string')
+    ) {
       throw new Error('识别模型的字符字典无效，请重新准备官方发布包')
     }
     const resources: ModelResources = {

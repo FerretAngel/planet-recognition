@@ -1,5 +1,5 @@
 /** 通过本地文件解封装和 WebCodecs 逐帧解码，并按证据时间戳回看。 */
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type VideoSample } from 'mediabunny'
+import { ALL_FORMATS, BlobSource, Input, type VideoSample, VideoSampleSink } from 'mediabunny'
 
 /** 单个视频轨道及其解码上下文，由调用方在结束时释放 input。 */
 export interface OpenedVideo {
@@ -41,9 +41,11 @@ export async function openVideo(file: Blob, signal?: AbortSignal): Promise<Opene
   try {
     if (signal?.aborted) throw new Error('录屏读取已中止')
     const track = await input.getPrimaryVideoTrack()
-    if (!track || !await track.canDecode()) throw new Error('未找到该浏览器可解码的视频轨道')
+    if (!track || !(await track.canDecode())) throw new Error('未找到该浏览器可解码的视频轨道')
     const [width, height, duration] = await Promise.all([
-      track.getDisplayWidth(), track.getDisplayHeight(), track.computeDuration(),
+      track.getDisplayWidth(),
+      track.getDisplayHeight(),
+      track.computeDuration(),
     ])
     return { input, sink: new VideoSampleSink(track), width, height, duration }
   } catch (error) {
@@ -92,7 +94,11 @@ export async function findEvidenceSample(video: OpenedVideo, timestampUs: number
  * @param {AbortSignal} [signal] 切换结果或关闭时停止视频读取。
  * @returns {Promise<ImageBitmap>} 可绘制并由调用方释放的截图。
  */
-export async function getEvidenceFrame(file: Blob, timestampUs: number, signal?: AbortSignal): Promise<ImageBitmap> {
+export async function getEvidenceFrame(
+  file: Blob,
+  timestampUs: number,
+  signal?: AbortSignal,
+): Promise<ImageBitmap> {
   const video = await openVideo(file, signal)
   const stop = () => video.input.dispose()
   signal?.addEventListener('abort', stop, { once: true })
@@ -123,5 +129,7 @@ export async function* readImageFrame(file: Blob): AsyncGenerator<DecodedFrame> 
   const image = await createImageBitmap(file)
   try {
     yield { frame: new VideoFrame(image, { timestamp: 0 }), index: 0, timestampUs: 0 }
-  } finally { image.close() }
+  } finally {
+    image.close()
+  }
 }

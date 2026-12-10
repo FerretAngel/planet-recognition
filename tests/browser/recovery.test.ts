@@ -1,6 +1,6 @@
 /** 用三帧合成视频独立验证每一种超时、停止、重试和可见性场景。 */
 import { assert } from 'vitest'
-import { test, serve } from '../browser-fixtures.ts'
+import { serve, test } from '../browser-fixtures.ts'
 import { assertRecovery, runCase } from '../recovery-case.ts'
 
 const scenarios = {

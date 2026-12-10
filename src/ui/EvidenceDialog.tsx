@@ -37,13 +37,16 @@ export function EvidenceDialog({ name, observations, assets, onDismiss }: Eviden
   const [ready, setReady] = useState<ReadyPicture>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const record = observations[requested]
-  const asset = assets.find(item => item.id === record?.assetId)
+  const asset = assets.find((item) => item.id === record?.assetId)
   const source = asset?.original
   const kind = asset?.kind
 
   useLayoutEffect(() => {
     if (!record) return
-    if (!source) { setReady({ index: requested, message: '关联原素材后可查看此画面。' }); return }
+    if (!source) {
+      setReady({ index: requested, message: '关联原素材后可查看此画面。' })
+      return
+    }
     const file = source
     const controller = new AbortController()
     const image = new Image()
@@ -85,13 +88,20 @@ export function EvidenceDialog({ name, observations, assets, onDismiss }: Eviden
         if (!controller.signal.aborted) setReady({ index: requested, message: String(error) })
       } finally {
         bitmap?.close()
-        if (url) { URL.revokeObjectURL(url); url = undefined }
+        if (url) {
+          URL.revokeObjectURL(url)
+          url = undefined
+        }
       }
     }
     void prepare()
     return () => {
       controller.abort()
-      if (url) { image.removeAttribute('src'); URL.revokeObjectURL(url); url = undefined }
+      if (url) {
+        image.removeAttribute('src')
+        URL.revokeObjectURL(url)
+        url = undefined
+      }
     }
   }, [requested, source, kind, record])
 
@@ -111,33 +121,80 @@ export function EvidenceDialog({ name, observations, assets, onDismiss }: Eviden
 
   const index = ready?.index ?? 0
   const shown = observations[index]
-  const origin = assets.find(item => item.id === shown?.assetId)
+  const origin = assets.find((item) => item.id === shown?.assetId)
   const total = observations.length
-  return <Modal isOpen onClose={onDismiss} scrollBehavior="inside" size="3xl" placement="auto"><ModalContent>
-    <ModalHeader>{name} · 识别结果</ModalHeader>
-    <ModalBody>
-      {shown ? <figure className="grid min-w-0 content-start gap-2" aria-busy={ready?.index !== requested}>
-        <div className="grid aspect-video max-h-[55vh] w-full place-items-center overflow-hidden rounded-medium bg-default-100">
-          <canvas ref={canvas} aria-label="原始识别画面和文字框" className={ready?.image ? 'h-full min-h-0 w-full object-contain' : 'hidden'} />
-          {!ready?.image && <p className="p-3 text-small text-default-600" role="status">{ready?.message ?? '正在读取画面…'}</p>}
-        </div>
-        <figcaption className="grid min-w-0 gap-1 text-small">
-          <strong className="break-all">{origin?.name ?? '来源素材'}</strong>
-          <span className="text-default-600">{origin?.kind === 'image' ? '截图' : '第 ' + shown.index + ' 帧 · ' + (shown.timestampUs / 1e6).toFixed(3) + ' 秒'}
-            {' · '}{(shown.line.confidence * 100).toFixed(2)}%</span>
-          <span className="break-words">{shown.line.text}</span>
-        </figcaption>
-      </figure> : <p className="text-small text-default-600">暂无识别结果</p>}
-    </ModalBody>
-    <ModalFooter className="items-center">
-      {total > 0 && <div className="mr-auto flex items-center gap-1">
-        {total > 1 && <Button size="sm" isIconOnly variant="flat" aria-label="上一张结果" isDisabled={requested === 0}
-          onPress={() => setRequested(i => Math.max(0, i - 1))}><ChevronLeft size={16} /></Button>}
-        <span aria-live="polite" className="px-1 text-sm tabular-nums">{index + 1} / {total}</span>
-        {total > 1 && <Button size="sm" isIconOnly variant="flat" aria-label="下一张结果" isDisabled={requested === total - 1}
-          onPress={() => setRequested(i => Math.min(total - 1, i + 1))}><ChevronRight size={16} /></Button>}
-      </div>}
-      <Button variant="flat" onPress={onDismiss}>关闭</Button>
-    </ModalFooter>
-  </ModalContent></Modal>
+  return (
+    <Modal isOpen onClose={onDismiss} scrollBehavior="inside" size="3xl" placement="auto">
+      <ModalContent>
+        <ModalHeader>{name} · 识别结果</ModalHeader>
+        <ModalBody>
+          {shown ? (
+            <figure className="grid min-w-0 content-start gap-2" aria-busy={ready?.index !== requested}>
+              <div className="grid aspect-video max-h-[55vh] w-full place-items-center overflow-hidden rounded-medium bg-default-100">
+                <canvas
+                  ref={canvas}
+                  aria-label="原始识别画面和文字框"
+                  className={ready?.image ? 'h-full min-h-0 w-full object-contain' : 'hidden'}
+                />
+                {!ready?.image && (
+                  <p className="p-3 text-small text-default-600" role="status">
+                    {ready?.message ?? '正在读取画面…'}
+                  </p>
+                )}
+              </div>
+              <figcaption className="grid min-w-0 gap-1 text-small">
+                <strong className="break-all">{origin?.name ?? '来源素材'}</strong>
+                <span className="text-default-600">
+                  {origin?.kind === 'image'
+                    ? '截图'
+                    : '第 ' + shown.index + ' 帧 · ' + (shown.timestampUs / 1e6).toFixed(3) + ' 秒'}
+                  {' · '}
+                  {(shown.line.confidence * 100).toFixed(2)}%
+                </span>
+                <span className="break-words">{shown.line.text}</span>
+              </figcaption>
+            </figure>
+          ) : (
+            <p className="text-small text-default-600">暂无识别结果</p>
+          )}
+        </ModalBody>
+        <ModalFooter className="items-center">
+          {total > 0 && (
+            <div className="mr-auto flex items-center gap-1">
+              {total > 1 && (
+                <Button
+                  size="sm"
+                  isIconOnly
+                  variant="flat"
+                  aria-label="上一张结果"
+                  isDisabled={requested === 0}
+                  onPress={() => setRequested((i) => Math.max(0, i - 1))}
+                >
+                  <ChevronLeft size={16} />
+                </Button>
+              )}
+              <span aria-live="polite" className="px-1 text-sm tabular-nums">
+                {index + 1} / {total}
+              </span>
+              {total > 1 && (
+                <Button
+                  size="sm"
+                  isIconOnly
+                  variant="flat"
+                  aria-label="下一张结果"
+                  isDisabled={requested === total - 1}
+                  onPress={() => setRequested((i) => Math.min(total - 1, i + 1))}
+                >
+                  <ChevronRight size={16} />
+                </Button>
+              )}
+            </div>
+          )}
+          <Button variant="flat" onPress={onDismiss}>
+            关闭
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  )
 }

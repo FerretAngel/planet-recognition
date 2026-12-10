@@ -6,13 +6,29 @@ import { defineConfig } from 'vite'
 const build = randomUUID()
 export default defineConfig({
   define: { __BUILD_ID__: JSON.stringify(build) },
-  plugins: [tailwind(), {
-    name: 'release-version',
-    generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build }) })
+  plugins: [
+    tailwind(),
+    {
+      name: 'release-version',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build }) })
+      },
     },
-  }],
-  optimizeDeps: { include: ['react-dom/client', 'idb', 'yaml', 'mediabunny', 'onnxruntime-web/webgpu', 'clipper-lib', '@techstark/opencv-js', '@heroui/react', '@tanstack/react-virtual', 'lucide-react'] },
+  ],
+  optimizeDeps: {
+    include: [
+      'react-dom/client',
+      'idb',
+      'yaml',
+      'mediabunny',
+      'onnxruntime-web/webgpu',
+      'clipper-lib',
+      '@techstark/opencv-js',
+      '@heroui/react',
+      '@tanstack/react-virtual',
+      'lucide-react',
+    ],
+  },
   worker: { format: 'es' },
   build: { target: 'es2022' },
 })

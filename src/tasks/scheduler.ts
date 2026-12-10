@@ -1,11 +1,12 @@
 /** 对本地视频逐帧施加背压、调度独立识别线程并保留已完成的原始证据。 */
-import { foregroundTimeout, waitForForeground } from './watchdog'
+
 import { MP4 } from 'mediabunny'
-import type { OcrEngine } from './ocr-engine'
 import type { Catalog } from '../catalog'
 import type { FrameEvidence } from '../recognition/types'
-import { openVideo, readFrames, readImageFrame, type DecodedFrame, type OpenedVideo } from '../video'
-import { maxWorkers, validThresholds, type TaskSettings } from './settings'
+import { type DecodedFrame, type OpenedVideo, openVideo, readFrames, readImageFrame } from '../video'
+import type { OcrEngine } from './ocr-engine'
+import { maxWorkers, type TaskSettings, validThresholds } from './settings'
+import { foregroundTimeout, waitForForeground } from './watchdog'
 
 /** 任务引擎状态，finished 后由页面持久化再显示已完成。 */
 export type TaskStatus =
@@ -160,11 +161,18 @@ export class RecognitionTask {
    * @returns {Array} 当前识别槽位的编号、实际后端与状态。
    */
   get workerStates() {
-    return this.slots.map(slot => ({
+    return this.slots.map((slot) => ({
       number: slot.number,
       provider: this.inline ? this.inlineEngine?.provider : slot.provider,
-      status: slot.retiring ? '完成后退出' : slot.retried ? '恢复中' : !slot.ready ? '准备中' :
-        slot.current ? '运行中' : '空闲',
+      status: slot.retiring
+        ? '完成后退出'
+        : slot.retried
+          ? '恢复中'
+          : !slot.ready
+            ? '准备中'
+            : slot.current
+              ? '运行中'
+              : '空闲',
     }))
   }
 
@@ -179,15 +187,19 @@ export class RecognitionTask {
     if (this.inline || !this.slots.length || this.abort.signal.aborted) return
     const remaining = this.total === null ? limit : this.total - this.completedIds.size
     const target = Math.min(limit, Math.max(1, remaining))
-    const byPriority = [...this.slots].sort((a,b) => Number(b.number === 1) - Number(a.number === 1) || Number(!!b.current) - Number(!!a.current))
-    for (const [index,slot] of byPriority.entries()) {
+    const byPriority = [...this.slots].sort(
+      (a, b) => Number(b.number === 1) - Number(a.number === 1) || Number(!!b.current) - Number(!!a.current),
+    )
+    for (const [index, slot] of byPriority.entries()) {
       slot.retiring = index >= target
       if (slot.retiring && !slot.current) this.releaseSlot(slot)
     }
     try {
       while (!this.exhausted && this.slots.length < target) this.openWorker()
       this.notify()
-    } catch (error) { this.fail('调整识别线程失败：' + String(error)) }
+    } catch (error) {
+      this.fail('调整识别线程失败：' + String(error))
+    }
   }
 
   /** 从任务池移除一个已腾空的子线程并撤销它的所有超时回调。
@@ -277,14 +289,20 @@ export class RecognitionTask {
     const engine = this.inlineEngine
     this.inlineEngine = undefined
     // 正在运行的推理独占克隆句柄，会话只能在这次调用结束后释放。
-    if (engine) void Promise.resolve(this.inlinePending).then(() => engine.release()).catch(() => undefined)
+    if (engine)
+      void Promise.resolve(this.inlinePending)
+        .then(() => engine.release())
+        .catch(() => undefined)
   }
 
   /** 初始化、恢复、重试或前后台切换时重新采样，避免把无进展的等待纳入 ETA。
    * @returns {void} 下一次有效帧到达后才显示新的估算。
    */
   private resetSpeed(): void {
-    const running = this.state === 'running' && (typeof document === 'undefined' || !document.hidden) && !this.slots.some((slot) => slot.retried)
+    const running =
+      this.state === 'running' &&
+      (typeof document === 'undefined' || !document.hidden) &&
+      !this.slots.some((slot) => slot.retried)
     this.speedTime = running ? performance.now() : undefined
     this.sampleStartCount = this.speedCount = this.frames.length
     this.speed = undefined
@@ -335,11 +353,14 @@ export class RecognitionTask {
       }
     } else {
       const provider = this.inlineEngine!.provider
-      this.inlinePending = this.inlineEngine!.recognize({ ...current, frame: copy }).then(result => {
-        if (this.abort.signal.aborted) return
-        if (provider !== this.inlineEngine?.provider) this.resetSpeed()
-        this.acceptFrame(slot, result)
-      }).catch(error => this.fail(String(error))).finally(() => copy.close())
+      this.inlinePending = this.inlineEngine!.recognize({ ...current, frame: copy })
+        .then((result) => {
+          if (this.abort.signal.aborted) return
+          if (provider !== this.inlineEngine?.provider) this.resetSpeed()
+          this.acceptFrame(slot, result)
+        })
+        .catch((error) => this.fail(String(error)))
+        .finally(() => copy.close())
     }
     slot.cancel = foregroundTimeout(120_000, () => this.retryFrame(slot))
   }
@@ -355,7 +376,9 @@ export class RecognitionTask {
     slot.restoreCancel?.()
     slot.restoreCancel = undefined
     if (!slot.worker || slot.retried) {
-      this.fail(`第 ${current.index + 1} 帧（${current.timestampUs} µs）${slot.retried ? '重试后仍' : ''}无响应`)
+      this.fail(
+        `第 ${current.index + 1} 帧（${current.timestampUs} µs）${slot.retried ? '重试后仍' : ''}无响应`,
+      )
       return
     }
     slot.retried = true
@@ -376,8 +399,12 @@ export class RecognitionTask {
    */
   private acceptFrame(slot: Slot, result: FrameEvidence): void {
     if (this.completedIds.has(result?.index)) return
-    if (!slot.current || result?.index !== slot.current.index ||
-        result.timestampUs !== slot.current.timestampUs || !Array.isArray(result.lines)) {
+    if (
+      !slot.current ||
+      result?.index !== slot.current.index ||
+      result.timestampUs !== slot.current.timestampUs ||
+      !Array.isArray(result.lines)
+    ) {
       this.fail('识别结果与所分发帧的编号或时间戳不一致')
       return
     }
@@ -393,7 +420,7 @@ export class RecognitionTask {
     if (slot.retiring) this.releaseSlot(slot)
     if (recovered || slot.retiring) this.resetSpeed()
     else this.measureSpeed()
-    if (this.state === 'pausing' && this.slots.every(entry => !entry.current)) this.state = 'paused'
+    if (this.state === 'pausing' && this.slots.every((entry) => !entry.current)) this.state = 'paused'
     this.notify(result)
   }
 
@@ -403,7 +430,7 @@ export class RecognitionTask {
    */
   private openWorker(previous?: Slot): void {
     const worker = new Worker(new URL('./recognition.worker.ts', import.meta.url), { type: 'module' })
-    const slot: Slot = previous ?? { number:this.nextNumber++, worker, ready: false, retried: false }
+    const slot: Slot = previous ?? { number: this.nextNumber++, worker, ready: false, retried: false }
     slot.worker = worker
     slot.ready = false
     slot.provider = undefined
@@ -448,7 +475,12 @@ export class RecognitionTask {
         this.acceptFrame(slot, data.frame)
       } else this.fail('识别线程返回未知消息')
     }
-    worker.postMessage({ type: 'init', taskId: this.id, catalog: this.catalog, preferGpu: slot.number === 1 && !previous })
+    worker.postMessage({
+      type: 'init',
+      taskId: this.id,
+      catalog: this.catalog,
+      preferGpu: slot.number === 1 && !previous,
+    })
   }
 
   /** 仅在有可用消费者时拉取一帧，暂停期间最多保留一个尚未分发的解码帧。
@@ -503,24 +535,33 @@ export class RecognitionTask {
       }
       if (this.state === 'initializing') {
         if (!this.inline) {
-          const remaining = this.total === null ? this.workerLimit : Math.max(1, this.total - this.completedIds.size)
+          const remaining =
+            this.total === null ? this.workerLimit : Math.max(1, this.total - this.completedIds.size)
           const count = Math.min(remaining, this.workerLimit)
           try {
             for (let i = 0; i < count; i++) this.openWorker()
           } catch (error) {
             // 部分浏览器暴露 Worker 构造器，但不允许在 Worker 中创建子线程。
-            if (this.slots.length || typeof document !== 'undefined' ||
-                !(error instanceof DOMException && ['NotSupportedError', 'SecurityError'].includes(error.name))) throw error
+            if (
+              this.slots.length ||
+              typeof document !== 'undefined' ||
+              !(error instanceof DOMException && ['NotSupportedError', 'SecurityError'].includes(error.name))
+            )
+              throw error
             this.inline = true
           }
         }
         if (this.inline) {
-          const loading = import('./ocr-engine').then(module => module.createOcrEngine(this.catalog, true))
+          const loading = import('./ocr-engine').then((module) => module.createOcrEngine(this.catalog, true))
           this.inlineEngine = await waitForForeground(loading, {
-            milliseconds: 120_000, message: '识别模型初始化超时', signal,
-            onLate: engine => { void engine.release().catch(() => undefined) },
+            milliseconds: 120_000,
+            message: '识别模型初始化超时',
+            signal,
+            onLate: (engine) => {
+              void engine.release().catch(() => undefined)
+            },
           })
-          this.slots.push({ number:1, ready: true, retried: false })
+          this.slots.push({ number: 1, ready: true, retried: false })
         }
         this.notify()
       }
@@ -531,7 +572,7 @@ export class RecognitionTask {
           this.notify()
           continue
         }
-        if (this.exhausted && this.slots.every(entry => !entry.current)) break
+        if (this.exhausted && this.slots.every((entry) => !entry.current)) break
         const slot =
           this.state === 'running' && !this.exhausted
             ? this.slots.find((entry) => entry.ready && !entry.retiring && !entry.current)
@@ -554,7 +595,7 @@ export class RecognitionTask {
           if (next.done) {
             if (this.total !== null && this.total !== dispatched)
               throw new Error('解码帧数与视频样本表不一致')
-            if ([...this.completedIds].some(index => index >= dispatched))
+            if ([...this.completedIds].some((index) => index >= dispatched))
               throw new Error('已保存帧号与当前素材不一致')
             this.total = dispatched
             this.exhausted = true

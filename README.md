@@ -64,6 +64,10 @@ pnpm run preview
 
 ```sh
 pnpm typecheck                                 # 严格检查应用、配置和测试的类型
+pnpm format                                    # 用 Biome 格式化项目代码
+pnpm lint                                      # 只运行静态检查
+pnpm check                                     # 与 CI 相同的格式、导入和 lint 检查
+pnpm check:fix                                 # 应用格式化和可安全自动修复的更改
 pnpm test:unit                                 # 单元测试
 pnpm test:watch                                # 修改文件时重跑单元测试
 pnpm exec playwright-core install chromium     # 首次运行浏览器测试

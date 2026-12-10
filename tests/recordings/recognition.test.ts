@@ -1,7 +1,8 @@
 /** 从测试录屏解码固定帧，用正式浏览器推理入口校验文字、匹配与颜色。 */
-import { assert } from 'vitest'
+
 import { writeFile } from 'node:fs/promises'
-import { test, serve } from '../browser-fixtures.ts'
+import { assert } from 'vitest'
+import { serve, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 test('固定帧中的文字、候选和图标颜色与人工标注一致', async ({ browser }) => {

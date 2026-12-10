@@ -64,6 +64,10 @@ The tests are written in TypeScript and run with Vitest. Unit tests exercise the
 
 ```sh
 pnpm typecheck                                 # Strict type checks for the app, configs, and tests
+pnpm format                                    # Format project code with Biome
+pnpm lint                                      # Run static analysis
+pnpm check                                     # Run the same formatting, import and lint checks as CI
+pnpm check:fix                                 # Apply formatting and safe automatic fixes
 pnpm test:unit                                 # Unit tests
 pnpm test:watch                                # Re-run unit tests while editing
 pnpm exec playwright-core install chromium     # Install Chromium once

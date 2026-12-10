@@ -49,8 +49,10 @@ export function loadSettings(): TaskSettings {
     const saved: TaskSettings & { version?: number } = JSON.parse(localStorage.getItem(storageKey) || 'null')
     if (validThresholds(saved)) {
       // 旧版本把调度线程计入配额，升级时沿用阈值并恢复单核心默认值。
-      const workers = saved.version === 2 && Number.isInteger(saved.workers)
-        ? Math.max(1, Math.min(saved.workers, maximum)) : 1
+      const workers =
+        saved.version === 2 && Number.isInteger(saved.workers)
+          ? Math.max(1, Math.min(saved.workers, maximum))
+          : 1
       return { high: saved.high, low: saved.low, workers }
     }
   } catch {

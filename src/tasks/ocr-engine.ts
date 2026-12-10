@@ -1,9 +1,9 @@
 /** 在独立 OCR Worker 或调度 Worker 内复用模型会话并释放推理资源。 */
 import type { Catalog } from '../catalog'
 import { loadModels } from '../models'
-import { createOcrSessions, type OcrSessions } from '../runtime'
 import { createFrameRecognizer } from '../recognition'
 import type { FrameEvidence } from '../recognition/types'
+import { createOcrSessions, type OcrSessions } from '../runtime'
 import type { DecodedFrame } from '../video'
 
 /** 一个串行消费图像、拥有模型会话的识别器。 */
@@ -34,7 +34,9 @@ export async function createOcrEngine(catalog: Catalog, preferGpu: boolean): Pro
     /** 报告当前会话使用的后端。
      * @returns {OcrSessions['provider']} 最近一次成功创建的推理后端。
      */
-    get provider() { return sessions.provider },
+    get provider() {
+      return sessions.provider
+    },
     /** 识别一个图像，保持输入句柄所有权不变。
      * @param {DecodedFrame} source 当前帧。
      * @returns {Promise<FrameEvidence>} 对应帧号与时间戳的识别证据。

@@ -26,7 +26,7 @@ export function ThemeSwitch() {
   const [mode, setMode] = useState(() => readMode(document.documentElement.dataset.themeMode))
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'))
   const [open, setOpen] = useState(false)
-  const group = useRef<HTMLDivElement>(null)
+  const group = useRef<HTMLFieldSetElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const focusTab = useRef(false)
   const focusTrigger = useRef(false)
@@ -46,7 +46,9 @@ export function ThemeSwitch() {
       root.classList.toggle('light', !dark)
       root.style.colorScheme = dark ? 'dark' : 'light'
       root.dataset.themeMode = mode
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#18181b' : '#fafafa')
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute('content', dark ? '#18181b' : '#fafafa')
     }
     apply()
     if (preference.addEventListener) preference.addEventListener('change', apply)
@@ -84,7 +86,9 @@ export function ThemeSwitch() {
   // 触发按钮与页签占用同一位置。仅键盘展开或 Escape 收起时移交焦点。
   useLayoutEffect(() => {
     if (open && focusTab.current) {
-      group.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+      group.current
+        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.focus({ preventScroll: true })
       focusTab.current = false
     } else if (!open && focusTrigger.current) {
       trigger.current?.focus({ preventScroll: true })
@@ -92,42 +96,86 @@ export function ThemeSwitch() {
     }
   }, [open])
 
-  return <div ref={group} data-expanded={open} className="theme-switch border border-divider bg-content1 text-foreground shadow-md"
-    onPointerEnter={event => {
-      if (event.pointerType === 'mouse') setOpen(true)
-    }} onPointerLeave={event => {
-      if (event.pointerType === 'mouse' && !group.current?.querySelector(':focus-visible')) setOpen(false)
-    }} onBlur={event => {
-      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
-    }} onKeyDown={event => {
-      if (open && event.key === 'Escape') {
-        event.stopPropagation()
-        focusTrigger.current = true
-        setOpen(false)
-      }
-    }}>
-    {open ? <Tabs size="sm" radius="full" aria-label="外观模式" selectedKey={mode}
-      classNames={{ base: 'theme-options', tabList: 'h-full w-full gap-0 bg-transparent p-1 shadow-none',
-        tab: 'h-full min-w-0 flex-1 px-1', cursor: 'bg-default-200 shadow-none' }}
-      onSelectionChange={key => {
-        const next = readMode(String(key))
-        setMode(next)
-        try { localStorage.setItem('planet-theme', next) } catch { /* 受限存储中保留本页选择。 */ }
-      }}>
-      {Object.entries(modes).map(([key, option]) => <Tab key={key}
-        title={<span className="flex items-center justify-center gap-1"><option.Icon size={15} aria-hidden />{option.label}</span>} />)}
-    </Tabs> : <Button ref={trigger} isIconOnly radius="full" variant="light" aria-label={buttonLabel}
-      aria-expanded={false} className="h-full min-w-0 w-full bg-transparent"
-      onFocus={event => {
-        if (!focusTrigger.current && event.target.matches(':focus-visible')) {
-          focusTab.current = true
-          setOpen(true)
+  return (
+    <fieldset
+      aria-label="主题选择"
+      ref={group}
+      data-expanded={open}
+      className="theme-switch border border-divider bg-content1 text-foreground shadow-md"
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'mouse') setOpen(true)
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'mouse' && !group.current?.querySelector(':focus-visible')) setOpen(false)
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === 'Escape') {
+          event.stopPropagation()
+          focusTrigger.current = true
+          setOpen(false)
         }
-      }} onPress={event => {
-        focusTab.current = event.pointerType === 'keyboard'
-        setOpen(true)
-      }}>
-      <Icon size={19} aria-hidden />
-    </Button>}
-  </div>
+      }}
+    >
+      {open ? (
+        <Tabs
+          size="sm"
+          radius="full"
+          aria-label="外观模式"
+          selectedKey={mode}
+          classNames={{
+            base: 'theme-options',
+            tabList: 'h-full w-full gap-0 bg-transparent p-1 shadow-none',
+            tab: 'h-full min-w-0 flex-1 px-1',
+            cursor: 'bg-default-200 shadow-none',
+          }}
+          onSelectionChange={(key) => {
+            const next = readMode(String(key))
+            setMode(next)
+            try {
+              localStorage.setItem('planet-theme', next)
+            } catch {
+              /* 受限存储中保留本页选择。 */
+            }
+          }}
+        >
+          {Object.entries(modes).map(([key, option]) => (
+            <Tab
+              key={key}
+              title={
+                <span className="flex items-center justify-center gap-1">
+                  <option.Icon size={15} aria-hidden />
+                  {option.label}
+                </span>
+              }
+            />
+          ))}
+        </Tabs>
+      ) : (
+        <Button
+          ref={trigger}
+          isIconOnly
+          radius="full"
+          variant="light"
+          aria-label={buttonLabel}
+          aria-expanded={false}
+          className="h-full min-w-0 w-full bg-transparent"
+          onFocus={(event) => {
+            if (!focusTrigger.current && event.target.matches(':focus-visible')) {
+              focusTab.current = true
+              setOpen(true)
+            }
+          }}
+          onPress={(event) => {
+            focusTab.current = event.pointerType === 'keyboard'
+            setOpen(true)
+          }}
+        >
+          <Icon size={19} aria-hidden />
+        </Button>
+      )}
+    </fieldset>
+  )
 }

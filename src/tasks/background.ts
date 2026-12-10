@@ -3,19 +3,23 @@ import type { DataRequest, ProjectSummary, QueueAction } from '../projects/types
 import type { BackgroundState, Command, ProjectEvent, Request, Response } from './background-types'
 import { loadSettings, saveSettings } from './settings'
 import { foregroundTimeout } from './watchdog'
+
 export type { BackgroundState, ProjectEvent } from './background-types'
 
 let worker: Worker | undefined
 let sequence = 0
 let budget = loadSettings().workers
 let state: BackgroundState = { workers: [], queued: 0 }
-let subscription: {projectId: string; listen(event: ProjectEvent): void} | undefined
+let subscription: { projectId: string; listen(event: ProjectEvent): void } | undefined
 let initialized = false
 let probing = false
 let recoveryKey: string | undefined
 const listeners = new Set<() => void>()
 const summaries = new Set<(summary: ProjectSummary) => void>()
-const waiting = new Map<number, {resolve(value: unknown): void; reject(error: Error): void; step?(message: string): void}>()
+const waiting = new Map<
+  number,
+  { resolve(value: unknown): void; reject(error: Error): void; step?(message: string): void }
+>()
 
 /** 更新外部存储订阅者。 */
 function publish(next: BackgroundState) {
@@ -40,13 +44,21 @@ function disconnect(reason: string) {
   publish({ workers: [], queued: 0, error: reason })
   if (!initialized || !active) return
   if (recoveryKey === active.assetId) {
-    void call({type:'abandon', projectId:active.projectId,assetId:active.assetId,lease:active.lease,error:reason})
+    void call({
+      type: 'abandon',
+      projectId: active.projectId,
+      assetId: active.assetId,
+      lease: active.lease,
+      error: reason,
+    })
       .then(() => background.command('wake', active.projectId))
-      .catch(error => publish({workers:[],queued:0,error:String(error)}))
+      .catch((error) => publish({ workers: [], queued: 0, error: String(error) }))
     return
   }
   recoveryKey = active.assetId
-  void background.command('wake', active.projectId).catch(error => publish({workers: [], queued: 0, error: String(error)}))
+  void background
+    .command('wake', active.projectId)
+    .catch((error) => publish({ workers: [], queued: 0, error: String(error) }))
 }
 
 /** 首次使用时创建唯一 Worker 并分发关联响应、进度和预览。
@@ -54,25 +66,41 @@ function disconnect(reason: string) {
  */
 function connect(): Worker {
   if (worker) return worker
-  const current = new Worker(new URL('./coordinator.worker.ts', import.meta.url), { type: 'module', name: '项目任务调度' })
+  const current = new Worker(new URL('./coordinator.worker.ts', import.meta.url), {
+    type: 'module',
+    name: '项目任务调度',
+  })
   worker = current
-  current.onerror = event => { if (worker === current) disconnect(event.message || '后台调度线程已中断') }
-  current.onmessageerror = () => { if (worker === current) disconnect('后台调度消息无法读取') }
-  current.onmessage = ({data}: MessageEvent<Response>) => {
+  current.onerror = (event) => {
+    if (worker === current) disconnect(event.message || '后台调度线程已中断')
+  }
+  current.onmessageerror = () => {
+    if (worker === current) disconnect('后台调度消息无法读取')
+  }
+  current.onmessage = ({ data }: MessageEvent<Response>) => {
     if (current !== worker) return
-    if (data.type === 'state') { publish(data.state); return }
-    if (data.type === 'summary') { for (const listen of summaries) listen(data.summary); return }
+    if (data.type === 'state') {
+      publish(data.state)
+      return
+    }
+    if (data.type === 'summary') {
+      for (const listen of summaries) listen(data.summary)
+      return
+    }
     if (data.type === 'project') {
       if (subscription?.projectId === data.projectId) subscription.listen(data.event)
       return
     }
     const pending = waiting.get(data.id)
     if (!pending) return
-    if (data.type === 'step') { pending.step?.(data.message); return }
-    if (data.error) pending.reject(Object.assign(new Error(data.error), {incompatible: data.incompatible}))
+    if (data.type === 'step') {
+      pending.step?.(data.message)
+      return
+    }
+    if (data.error) pending.reject(Object.assign(new Error(data.error), { incompatible: data.incompatible }))
     else pending.resolve(data.result)
   }
-  current.postMessage({type:'budget', limit:budget})
+  current.postMessage({ type: 'budget', limit: budget })
   watch()
   return current
 }
@@ -95,13 +123,29 @@ function call<T>(message: Request, step?: (value: string) => void, timeout = 300
       })
     }
     waiting.set(id, {
-      resolve(value) { cancel?.(); waiting.delete(id); resolve(value as T) },
-      reject(error) { cancel?.(); waiting.delete(id); reject(error) },
-      step(value) { arm(); step?.(value) },
+      resolve(value) {
+        cancel?.()
+        waiting.delete(id)
+        resolve(value as T)
+      },
+      reject(error) {
+        cancel?.()
+        waiting.delete(id)
+        reject(error)
+      },
+      step(value) {
+        arm()
+        step?.(value)
+      },
     })
     arm()
-    try { target.postMessage({...message, id}) }
-    catch (error) { cancel?.(); waiting.delete(id); reject(error) }
+    try {
+      target.postMessage({ ...message, id })
+    } catch (error) {
+      cancel?.()
+      waiting.delete(id)
+      reject(error)
+    }
   })
 }
 
@@ -109,18 +153,35 @@ function call<T>(message: Request, step?: (value: string) => void, timeout = 300
  * @param {DataRequest} action 项目数据库请求。
  * @returns {Promise<T>} 操作结果。
  */
-export function dataRequest<T>(action: DataRequest): Promise<T> { return call({type:'data', action}) }
+export function dataRequest<T>(action: DataRequest): Promise<T> {
+  return call({ type: 'data', action })
+}
 
 /** 页面获取的调度控制接口。 */
 export const background = {
   snapshot: () => state,
-  subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
-  onSummary(listener: (summary: ProjectSummary) => void) { summaries.add(listener); return () => { summaries.delete(listener) } },
+  subscribe(listener: () => void) {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  },
+  onSummary(listener: (summary: ProjectSummary) => void) {
+    summaries.add(listener)
+    return () => {
+      summaries.delete(listener)
+    }
+  },
   watchProject(projectId: string, listen: (event: ProjectEvent) => void) {
-    const entry = {projectId, listen}
+    const entry = { projectId, listen }
     subscription = entry
     watch()
-    return () => { if (subscription === entry) { subscription = undefined; watch() } }
+    return () => {
+      if (subscription === entry) {
+        subscription = undefined
+        watch()
+      }
+    }
   },
   getBudget: () => budget,
   /** 保存设备上限并通知正在运行的调度器调整实际槽位。
@@ -129,13 +190,13 @@ export const background = {
    */
   setBudget(limit: number) {
     if (budget === limit) return
-    saveSettings({...loadSettings(), workers:limit})
+    saveSettings({ ...loadSettings(), workers: limit })
     budget = limit
-    worker?.postMessage({type:'budget', limit})
-    publish({...state})
+    worker?.postMessage({ type: 'budget', limit })
+    publish({ ...state })
   },
   command(action: Command, projectId: string, assetId?: string): Promise<void> {
-    return call({type:'command', action, projectId, assetId})
+    return call({ type: 'command', action, projectId, assetId })
   },
   /** 提交项目中明确选中的一组素材，批量范围在点击时固定。
    * @param {QueueAction} action 开始、暂停或停止。
@@ -144,10 +205,10 @@ export const background = {
    * @returns {Promise<void>} 状态转换已提交。
    */
   control(action: QueueAction, projectId: string, assetIds: string[]): Promise<void> {
-    return call({type:'control',action,projectId,assetIds})
+    return call({ type: 'control', action, projectId, assetIds })
   },
   async initialize(step: (message: string) => void) {
-    await call({type:'initialize'}, step, 120_000)
+    await call({ type: 'initialize' }, step, 120_000)
     initialized = true
     await this.command('wake', '')
   },
@@ -157,11 +218,22 @@ export const background = {
 function checkConnection(restored = false) {
   if (document.hidden || (!restored && probing) || !state.active || !worker) return
   probing = true
-  void call({type:'ping'}, undefined, restored ? 30_000 : 120_000).catch(() => undefined).finally(() => { probing = false })
+  void call({ type: 'ping' }, undefined, restored ? 30_000 : 120_000)
+    .catch(() => undefined)
+    .finally(() => {
+      probing = false
+    })
 }
-window.addEventListener('pageshow', () => { worker?.postMessage({type:'foreground'}); watch(); checkConnection(true) })
+window.addEventListener('pageshow', () => {
+  worker?.postMessage({ type: 'foreground' })
+  watch()
+  checkConnection(true)
+})
 document.addEventListener('visibilitychange', () => {
   watch()
-  if (!document.hidden) { worker?.postMessage({type:'foreground'}); checkConnection(true) }
+  if (!document.hidden) {
+    worker?.postMessage({ type: 'foreground' })
+    checkConnection(true)
+  }
 })
 window.setInterval(checkConnection, 15_000)

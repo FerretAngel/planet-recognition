@@ -1,53 +1,112 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#fafafa" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#fafafa">
     <title>星布谷地图鉴助手</title>
     <script>
       /* 在 CSS 和模块加载前应用上次选择，旧浏览器也可显示启动提示。 */
-      (function () {
+      ;(function () {
         var mode = 'auto'
+        var saved
         try {
-          var saved = localStorage.getItem('planet-theme')
+          saved = localStorage.getItem('planet-theme')
           if (saved === 'dark' || saved === 'light') mode = saved
         } catch (e) {}
-        var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        var dark =
+          mode === 'dark' ||
+          (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
         var root = document.documentElement
         root.className = dark ? 'dark' : 'light'
         root.setAttribute('data-theme-mode', mode)
         root.style.colorScheme = root.className
         document.querySelector('meta[name="theme-color"]').content = dark ? '#18181b' : '#fafafa'
-      }())
+      })()
     </script>
     <style>
-      .boot { min-height: 92vh; display: flex; align-items: center; justify-content: center; padding: 16px; font: 16px/1.65 system-ui,sans-serif; }
-      .boot article { max-width: 28rem; padding: 24px; border-radius: 16px; border: 1px solid #d4d4d8; background: #fff; color: #18181b; }
-      .boot h1 { margin: 0 0 .5em; font-size: 1.4rem; font-weight: 650; }
-      .boot p { margin: .5em 0; }
-      .boot a { display: inline-block; margin-top: .6em; padding: 6px 16px; border-radius: 12px; background: #006fee; color: #fff; text-decoration: none; }
-      .dark .boot article { background: #18181b; border-color: #3f3f46; color: #f4f4f5; }
-      html { background: #fafafa; } html.dark { background: #18181b; }
-      @media (prefers-color-scheme: dark) { html:not(.light):not(.dark) .boot article { background: #18181b; color: #f4f4f5; } html:not(.light):not(.dark) { background: #18181b; } }
+      .boot {
+        min-height: 92vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        font:
+          16px / 1.65 system-ui,
+          sans-serif;
+      }
+      .boot article {
+        max-width: 28rem;
+        padding: 24px;
+        border-radius: 16px;
+        border: 1px solid #d4d4d8;
+        background: #fff;
+        color: #18181b;
+      }
+      .boot h1 {
+        margin: 0 0 0.5em;
+        font-size: 1.4rem;
+        font-weight: 650;
+      }
+      .boot p {
+        margin: 0.5em 0;
+      }
+      .boot a {
+        display: inline-block;
+        margin-top: 0.6em;
+        padding: 6px 16px;
+        border-radius: 12px;
+        background: #006fee;
+        color: #fff;
+        text-decoration: none;
+      }
+      .dark .boot article {
+        background: #18181b;
+        border-color: #3f3f46;
+        color: #f4f4f5;
+      }
+      html {
+        background: #fafafa;
+      }
+      html.dark {
+        background: #18181b;
+      }
+      @media (prefers-color-scheme: dark) {
+        html:not(.light):not(.dark) .boot article {
+          background: #18181b;
+          color: #f4f4f5;
+        }
+        html:not(.light):not(.dark) {
+          background: #18181b;
+        }
+      }
     </style>
   </head>
   <body>
     <div id="root">
-      <main class="boot"><article>
-        <h1 id="boot-title">正在打开图鉴助手</h1>
-        <p id="boot-detail">如果长时间停在这里，请检查网络后重新加载。若仍无法打开，请使用支持逐帧视频解码的 Chromium 或 Safari 浏览器。</p>
-        <noscript><p>请在浏览器设置中启用 JavaScript，然后重新加载。</p></noscript>
-        <a href="">重新加载</a>
-      </article></main>
+      <main class="boot">
+        <article>
+          <h1 id="boot-title">正在打开图鉴助手</h1>
+          <p id="boot-detail">
+            如果长时间停在这里，请检查网络后重新加载。若仍无法打开，请使用支持逐帧视频解码的 Chromium 或
+            Safari 浏览器。
+          </p>
+          <noscript><p>请在浏览器设置中启用 JavaScript，然后重新加载。</p></noscript>
+          <!-- biome-ignore lint/a11y/useValidAnchor: 空相对地址允许禁用 JavaScript 时重新请求当前路径并保留查询参数。 -->
+          <a href="">重新加载</a>
+        </article>
+      </main>
     </div>
     <footer class="project-source">
       <span>项目源码来自 GitHub</span>
-      <a href="https://github.com/FerretAngel/planet-recognition" target="_blank" rel="noopener noreferrer">https://github.com/FerretAngel/planet-recognition</a>
+      <a href="https://github.com/FerretAngel/planet-recognition" target="_blank" rel="noopener noreferrer"
+        >https://github.com/FerretAngel/planet-recognition</a
+      >
     </footer>
     <script nomodule>
       document.getElementById('boot-title').textContent = '当前浏览器需要升级'
-      document.getElementById('boot-detail').textContent = '浏览器缺少运行图鉴助手所需的模块支持。请升级或更换 Chromium 或 Safari 浏览器，再打开本页。'
+      document.getElementById('boot-detail').textContent =
+        '浏览器缺少运行图鉴助手所需的模块支持。请升级或更换 Chromium 或 Safari 浏览器，再打开本页。'
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

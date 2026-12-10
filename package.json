@@ -17,6 +17,10 @@
     "build": "pnpm prepare:models && pnpm typecheck && vite build",
     "preview": "vite preview",
     "prepare:models": "node scripts/prepare-models.mjs",
+    "format": "biome format --write .",
+    "lint": "biome lint .",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
@@ -45,6 +49,7 @@
     "yaml": "^2.8.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@types/clipper-lib": "^6.4.0",
     "@types/node": "^22.20.7",
     "@types/react": "^19.1.0",

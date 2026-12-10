@@ -1,7 +1,7 @@
 /** 汇总一个项目各素材的独立识别证据；自动收集与用户的收集决定分别保存。 */
 import type { Catalog, Category } from '../catalog'
 import type { FrameEvidence, LineEvidence } from '../recognition/types'
-import { validThresholds, type Thresholds } from './settings'
+import { type Thresholds, validThresholds } from './settings'
 
 /** 保留原图或视频位置的项目证据。 */
 export interface ProjectObservation {
@@ -31,12 +31,14 @@ export interface ProjectItemResult {
  * @returns {number} 排序差。
  */
 function compareEvidence(a: ProjectObservation, b: ProjectObservation): number {
-  return b.line.confidence - a.line.confidence
-    || Number(b.line.match === 'exact') - Number(a.line.match === 'exact')
-    || a.assetId.localeCompare(b.assetId)
-    || a.index - b.index
-    || (a.line.polygon[0]?.[1] ?? 0) - (b.line.polygon[0]?.[1] ?? 0)
-    || (a.line.polygon[0]?.[0] ?? 0) - (b.line.polygon[0]?.[0] ?? 0)
+  return (
+    b.line.confidence - a.line.confidence ||
+    Number(b.line.match === 'exact') - Number(a.line.match === 'exact') ||
+    a.assetId.localeCompare(b.assetId) ||
+    a.index - b.index ||
+    (a.line.polygon[0]?.[1] ?? 0) - (b.line.polygon[0]?.[1] ?? 0) ||
+    (a.line.polygon[0]?.[0] ?? 0) - (b.line.polygon[0]?.[0] ?? 0)
+  )
 }
 
 /** 递增维护项目原始证据，读取者可保留当时的列表快照。 */
@@ -50,8 +52,8 @@ export class ProjectResultIndex {
    * @param {Catalog} catalog 项目创建时的词库。
    */
   constructor(catalog: Catalog) {
-    this.categories = new Map(catalog.categories.map(category => [category.name, category.key]))
-    this.byId = new Map(catalog.items.map(item => [item.id, item.category]))
+    this.categories = new Map(catalog.categories.map((category) => [category.name, category.key]))
+    this.byId = new Map(catalog.items.map((item) => [item.id, item.category]))
   }
 
   /** 按素材的设置接受当前帧的唯一匹配；同名和无归属证据继续保存在素材原始记录。
@@ -67,7 +69,8 @@ export class ProjectResultIndex {
     for (const line of frame.lines) {
       if (line.normalized === '万象收藏') return false
       const progress = /^(.*?)(\d+)[/⁄∕](\d+)$/u.exec(line.normalized)
-      const title = progress && +progress[3] > 0 && +progress[2] <= +progress[3] ? progress[1] : line.normalized
+      const title =
+        progress && +progress[3] > 0 && +progress[2] <= +progress[3] ? progress[1] : line.normalized
       const page = this.categories.get(title)
       if (page) titles.add(page)
     }
@@ -75,8 +78,11 @@ export class ProjectResultIndex {
     if (titles.size > 1) return false
     let changed = false
     for (const line of frame.lines) {
-      if (line.confidence <= thresholds.low || (line.match !== 'exact' && line.match !== 'approximate')) continue
-      const candidates = line.candidateIds.filter(id => this.byId.has(id) && (!page || this.byId.get(id) === page))
+      if (line.confidence <= thresholds.low || (line.match !== 'exact' && line.match !== 'approximate'))
+        continue
+      const candidates = line.candidateIds.filter(
+        (id) => this.byId.has(id) && (!page || this.byId.get(id) === page),
+      )
       if (candidates.length !== 1) continue
       const id = candidates[0]
       let items = this.records.get(id)
@@ -90,12 +96,15 @@ export class ProjectResultIndex {
       let sorted: ProjectObservation[] | undefined
       this.cards.set(id, {
         bestConfidence: Math.max(previous?.bestConfidence ?? 0, line.confidence),
-        autoCollected: previous?.autoCollected === true || (saved?.has(id) ?? (line.confidence > thresholds.high && line.icon?.status === 'colored')),
+        autoCollected:
+          previous?.autoCollected === true ||
+          (saved?.has(id) ?? (line.confidence > thresholds.high && line.icon?.status === 'colored')),
         /** 只对用户打开的卡片复制、排序，后续帧不会改变打开时的证据。
          * @returns {ProjectObservation[]} 该次快照的证据。
          */
         get observations() {
-          return sorted ??= list.slice(0, length).sort(compareEvidence)
+          sorted ??= list.slice(0, length).sort(compareEvidence)
+          return sorted
         },
       })
       changed = true
@@ -129,12 +138,18 @@ export function deriveResults(frames: FrameEvidence[], catalog: Catalog, thresho
  * @returns {object} 按 ID 排序的收集清单。
  */
 export function exportLit(cards: Array<{ itemId: number; lit: boolean }>, catalog: Catalog) {
-  const ids = new Set(cards.filter(card => card.lit).map(card => card.itemId))
-  const labels = new Map(catalog.categories.map(category => [category.key, category.name]))
+  const ids = new Set(cards.filter((card) => card.lit).map((card) => card.itemId))
+  const labels = new Map(catalog.categories.map((category) => [category.key, category.name]))
   return {
     version: 1,
-    items: catalog.items.filter(item => ids.has(item.id))
-      .map(({ id, name, category, subcategory }) => ({ id, name, category: labels.get(category)!, subcategory }))
+    items: catalog.items
+      .filter((item) => ids.has(item.id))
+      .map(({ id, name, category, subcategory }) => ({
+        id,
+        name,
+        category: labels.get(category)!,
+        subcategory,
+      }))
       .sort((a, b) => a.id - b.id),
   }
 }

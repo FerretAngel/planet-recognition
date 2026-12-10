@@ -1,17 +1,42 @@
 /** 在独立 Worker 中执行项目、素材、收集状态及备份操作。 */
-import { dataRequest as request } from '../tasks/background'
-import type { ImportPreview } from './journal'
+
 import type { Catalog } from '../catalog'
 import type { FrameEvidence } from '../recognition/types'
+import { dataRequest as request } from '../tasks/background'
 import type { TaskSettings } from '../tasks/settings'
-import type { CleanupTarget, AssetKind, AssetMeta, AssetStatus, LoadedProject, ProjectAsset, ProjectSummary, StorageUsage } from './types'
-export type { CleanupTarget, AssetKind, AssetMeta, AssetStatus, CollectionOverrides, LoadedAsset, LoadedProject, ProjectAsset, ProjectBytes, ProjectSummary, StorageUsage } from './types'
+import type { ImportPreview } from './journal'
+import type {
+  AssetKind,
+  AssetMeta,
+  AssetStatus,
+  CleanupTarget,
+  LoadedProject,
+  ProjectAsset,
+  ProjectSummary,
+  StorageUsage,
+} from './types'
+
+export type {
+  AssetKind,
+  AssetMeta,
+  AssetStatus,
+  CleanupTarget,
+  CollectionOverrides,
+  LoadedAsset,
+  LoadedProject,
+  ProjectAsset,
+  ProjectBytes,
+  ProjectSummary,
+  StorageUsage,
+} from './types'
 
 /** 根据本地创建时间默认命名新项目。
  * @param {Catalog} catalog 初始化时确认的图鉴版本。
  * @returns {Promise<ProjectSummary>} 可直接打开的空项目。
  */
-export function createProject(catalog: Catalog): Promise<ProjectSummary> { return request({ op: 'create', catalog }) }
+export function createProject(catalog: Catalog): Promise<ProjectSummary> {
+  return request({ op: 'create', catalog })
+}
 
 const lastProjectKey = 'planet:projects:last-opened'
 
@@ -21,20 +46,28 @@ const lastProjectKey = 'planet:projects:last-opened'
  */
 export function homeProjectId(catalogSha: string): Promise<string> {
   let lastId: string | null = null
-  try { lastId = localStorage.getItem(lastProjectKey) } catch { /* 浏览器可能限制偏好存储。 */ }
+  try {
+    lastId = localStorage.getItem(lastProjectKey)
+  } catch {
+    /* 浏览器可能限制偏好存储。 */
+  }
   return request({ op: 'home', catalogSha, lastId })
 }
 
 /** 读取项目列表的基本信息。
  * @returns {Promise<ProjectSummary[]>} 按最近修改时间排列的全部项目。
  */
-export function listProjects(): Promise<ProjectSummary[]> { return request({ op: 'list' }) }
+export function listProjects(): Promise<ProjectSummary[]> {
+  return request({ op: 'list' })
+}
 
 /** 只读取一个项目的统计。
  * @param {string} id 项目标识。
  * @returns {Promise<ProjectSummary>} 最新项目摘要。
  */
-export function getProjectSummary(id: string): Promise<ProjectSummary> { return request({ op: 'summary', id }) }
+export function getProjectSummary(id: string): Promise<ProjectSummary> {
+  return request({ op: 'summary', id })
+}
 
 /** 打开一个项目的素材、原件及人工决定。
  * @param {string} id 项目标识。
@@ -42,7 +75,11 @@ export function getProjectSummary(id: string): Promise<ProjectSummary> { return 
  */
 export async function loadProject(id: string): Promise<LoadedProject> {
   const project = await request<LoadedProject>({ op: 'load', id })
-  try { localStorage.setItem(lastProjectKey, id) } catch { /* 项目本身已成功读取。 */ }
+  try {
+    localStorage.setItem(lastProjectKey, id)
+  } catch {
+    /* 项目本身已成功读取。 */
+  }
   return project
 }
 
@@ -51,7 +88,9 @@ export async function loadProject(id: string): Promise<LoadedProject> {
  * @param {string} name 新的非空名称。
  * @returns {Promise<ProjectSummary>} 已保存名称后的项目。
  */
-export function renameProject(id: string, name: string): Promise<ProjectSummary> { return request({ op: 'rename', id, name }) }
+export function renameProject(id: string, name: string): Promise<ProjectSummary> {
+  return request({ op: 'rename', id, name })
+}
 
 /** 持久保存一个图鉴的人工决定。
  * @param {string} id 项目标识。
@@ -72,7 +111,14 @@ export function setCollected(id: string, itemId: number, collected: boolean): Pr
  * @param {string} modelVersion OCR 模型版本。
  * @returns {Promise<ProjectAsset>} 已入库的素材。
  */
-export function addAsset(id: string, file: File, kind: AssetKind, meta: AssetMeta, settings: TaskSettings, modelVersion: string): Promise<ProjectAsset> {
+export function addAsset(
+  id: string,
+  file: File,
+  kind: AssetKind,
+  meta: AssetMeta,
+  settings: TaskSettings,
+  modelVersion: string,
+): Promise<ProjectAsset> {
   return request({ op: 'add', id, file, kind, meta, settings, modelVersion })
 }
 
@@ -87,7 +133,16 @@ export function addAsset(id: string, file: File, kind: AssetKind, meta: AssetMet
  * @param {string} lease 本次运行的唯一标识，防止迟到的跨页回包覆盖重试。
  * @returns {Promise<ProjectSummary>} 写入后的项目统计。
  */
-export function saveAssetProgress(id: string, assetId: string, status: AssetStatus, elapsedMs: number, frames: FrameEvidence[], error?: string, claim = false, lease?: string): Promise<ProjectSummary> {
+export function saveAssetProgress(
+  id: string,
+  assetId: string,
+  status: AssetStatus,
+  elapsedMs: number,
+  frames: FrameEvidence[],
+  error?: string,
+  claim = false,
+  lease?: string,
+): Promise<ProjectSummary> {
   return request({ op: 'progress', id, assetId, status, elapsedMs, frames, error, claim, lease })
 }
 
@@ -96,7 +151,9 @@ export function saveAssetProgress(id: string, assetId: string, status: AssetStat
  * @param {string} assetId 素材标识。
  * @returns {Promise<ProjectSummary>} 重置后的项目统计。
  */
-export function resetAsset(id: string, assetId: string): Promise<ProjectSummary> { return request({ op: 'reset', id, assetId }) }
+export function resetAsset(id: string, assetId: string): Promise<ProjectSummary> {
+  return request({ op: 'reset', id, assetId })
+}
 
 /** 通过 SHA-256 核对并恢复指定来源的原始文件。
  * @param {string} id 项目标识。
@@ -112,14 +169,18 @@ export function relinkAsset(id: string, assetId: string, file: File): Promise<Pr
  * @param {string} id 项目标识。
  * @returns {Promise<Blob>} Wiki v4 手账 JSON。
  */
-export function exportProject(id: string): Promise<Blob> { return request({op:'export',id}) }
+export function exportProject(id: string): Promise<Blob> {
+  return request({ op: 'export', id })
+}
 
 /** 比较当前项目和导入文件中的收集状态。
  * @param {string} id 项目标识。
  * @param {Blob} file Wiki v3 或 v4 文件。
  * @returns {Promise<ImportPreview>} 待确认的数量和版本。
  */
-export function previewImport(id: string,file: Blob): Promise<ImportPreview> { return request({op:'previewImport',id,file}) }
+export function previewImport(id: string, file: Blob): Promise<ImportPreview> {
+  return request({ op: 'previewImport', id, file })
+}
 
 /** 将已确认的手账应用到所选项目。
  * @param {string} id 项目标识。
@@ -127,20 +188,24 @@ export function previewImport(id: string,file: Blob): Promise<ImportPreview> { r
  * @param {number} revision 用户确认的项目版本。
  * @returns {Promise<ProjectSummary>} 导入后的统计。
  */
-export function importProject(id: string,file: Blob,revision: number): Promise<ProjectSummary> {
-  return request({op:'import',id,file,revision})
+export function importProject(id: string, file: Blob, revision: number): Promise<ProjectSummary> {
+  return request({ op: 'import', id, file, revision })
 }
 
 /** 删除本项目的原片、证据、素材记录和人工决定。
  * @param {string} id 项目标识。
  * @returns {Promise<void>} 删除事务已提交。
  */
-export function deleteProject(id: string): Promise<void> { return request({ op: 'delete', id }) }
+export function deleteProject(id: string): Promise<void> {
+  return request({ op: 'delete', id })
+}
 
 /** 读取设备级共享资源和存储估算。
  * @returns {Promise<StorageUsage>} 本源共享空间用量。
  */
-export function storageUsage(): Promise<StorageUsage> { return request({ op: 'usage' }) }
+export function storageUsage(): Promise<StorageUsage> {
+  return request({ op: 'usage' })
+}
 
 /** 提交已确认的清理操作，项目变更时拒绝沿用旧确认。
  * @param {string} id 项目 ID。
@@ -148,6 +213,10 @@ export function storageUsage(): Promise<StorageUsage> { return request({ op: 'us
  * @param {number} revision 用户确认时看到的项目版本。
  * @returns {Promise<ProjectSummary>} 已落盘的空间统计。
  */
-export function cleanProjectData(id: string, target: CleanupTarget, revision: number): Promise<ProjectSummary> {
+export function cleanProjectData(
+  id: string,
+  target: CleanupTarget,
+  revision: number,
+): Promise<ProjectSummary> {
   return request({ op: 'cleanup', id, target, revision })
 }
