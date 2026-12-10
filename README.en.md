@@ -1,5 +1,7 @@
 # Planet Recognition · 星布谷地图鉴助手
 
+![Planet Recognition turns screenshots and recordings into a collection checklist in your browser, with no media uploads.](docs/project-banner.png)
+
 Turn a recording or screenshots of your in-game catalog in 星布谷地 into a checklist of items you’ve collected. Capture a few rows of a single category and add more to the same project later. Recognition runs in your browser.
 
 **[Open the web app](https://ferretangel.github.io/planet-recognition/)** · [Getting started](#getting-started) · [简体中文](README.md)
