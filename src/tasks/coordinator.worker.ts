@@ -77,11 +77,10 @@ function publish() {
     if (active.pausing && progress.status === 'stopping') progress.status = 'pausing'
     current = {projectId:job.projectId, assetId:job.assetId, name:job.name, lease:active.lease, progress}
     const project = projectNames.get(job.projectId)
-    const kind = task.inline ? 'ocr' : 'schedule'
     const status = progress.recovery ? '恢复中' : progress.status === 'initializing' ? '准备中' :
       progress.status === 'stopping' || progress.status === 'pausing' ? '保存中' : '运行中'
-    workers.push({id:0,kind,project,status})
-    for (const slot of task.workerStates) workers.push({id:slot.number,kind:'ocr',project,status:slot.status})
+    if (!task.inline) workers.push({id:0,kind:'schedule',project,status})
+    for (const slot of task.workerStates) workers.push({id:task.inline ? 0 : slot.number,kind:'ocr',provider:slot.provider,project,status:slot.status})
   } else if (queued) {
     workers.push({id:0,kind:'schedule',project:waitingProject,status:'排队中'})
   }
@@ -121,7 +120,7 @@ async function recognize(job: QueuedJob) {
   let lastSave = performance.now()
   let saving: Promise<void> | undefined
   let saveError: string | undefined
-  const settings = {...asset.settings, workers:Math.max(1,budget - 1)}
+  const settings = {...asset.settings, workers:budget}
   const task = new RecognitionTask(assetId,asset.original,catalog,settings,(_progress,frame) => {
     if (frame) {
       emit(id,{type:'frame',assetId,frame})
@@ -129,7 +128,7 @@ async function recognize(job: QueuedJob) {
     }
     publish()
   }, undefined, asset.kind,
-  {completed:asset.frames.map(f => f.index),inline:budget === 1})
+  {completed:asset.frames.map(f => f.index)})
   /** 每次只写一个批次，事务成功后才前移已提交的位置。 */
   function checkpoint() {
     if (saving || saveError || persisted === task.frames.length) return
@@ -249,7 +248,7 @@ self.onmessage = async ({data}: MessageEvent<Request & {id:number}>) => {
         if (Number.isInteger(data.limit)) {
           const max = maxWorkers()
           budget = Math.max(1,Math.min(data.limit,max))
-          active?.task.setWorkerLimit(Math.max(1,budget - 1))
+          active?.task.setWorkerLimit(budget)
         }
         return
       case 'watch': {

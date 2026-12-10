@@ -13,7 +13,7 @@ type Request = {
       type: 'init'
       /** 固定在任务开始时的图鉴快照。 */
       catalog: Catalog
-      /** 正常运行时优先 WebGPU，替换超时线程时直接使用 WASM。 */
+      /** 首个槽位优先使用 WebGPU，其他槽位和超时替换线程使用 WASM。 */
       preferGpu: boolean
     }
   | {
@@ -34,12 +34,12 @@ self.onmessage = async (event: MessageEvent<Request>) => {
   try {
     if (request.type === 'init') {
       engine = await createOcrEngine(request.catalog, request.preferGpu)
-      self.postMessage({ taskId: request.taskId, type: 'ready' })
+      self.postMessage({ taskId: request.taskId, type: 'ready', provider: engine.provider })
       return
     }
     if (!engine) throw new Error('识别模型尚未初始化')
     const frame = await engine.recognize(request.frame)
-    self.postMessage({ taskId: request.taskId, type: 'result', frame })
+    self.postMessage({ taskId: request.taskId, type: 'result', frame, provider: engine.provider })
   } catch (error) {
     self.postMessage({
       taskId: request.taskId,

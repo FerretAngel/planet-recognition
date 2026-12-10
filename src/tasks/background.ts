@@ -124,7 +124,7 @@ export const background = {
   },
   getBudget: () => budget,
   /** 保存设备上限并通知正在运行的调度器调整实际槽位。
-   * @param {number} limit 含调度线程在内的数量。
+   * @param {number} limit 允许同时推理的核心数量。
    * @returns {void} 配额已写入本机设置。
    */
   setBudget(limit: number) {

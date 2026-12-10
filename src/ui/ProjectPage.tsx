@@ -167,9 +167,12 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-tiny tabular-nums text-default-600">
                   <Chip size="sm" variant="flat" color={asset.status === 'finished' ? 'success' : asset.status === 'error' ? 'danger' : current ? 'primary' : 'default'}>
                     {progress?.recovery ? '恢复中' : progress ? phases[progress.status] : assetStatus[asset.status]}</Chip>
-                  {asset.kind === 'video' && <span>{duration(asset.duration * 1000)}</span>}
+                  {asset.kind === 'video' && <span>视频时长 {duration(asset.duration * 1000)}</span>}
                   <span>{formatBytes(asset.size)}</span>
                   <span>已处理 {progress?.completed ?? asset.frameCount}{total != null && ' / ' + total} 帧</span>
+                  {progress && total != null && ['initializing', 'running'].includes(progress.status) &&
+                    <span>{progress.completed === total ? '正在收尾…' : progress.remainingMs === undefined ? '正在估算剩余时间…' :
+                      '预计剩余 ' + duration(Math.max(1000, progress.remainingMs))}</span>}
                 </div>
                 {current && <Progress size="sm" className="mt-1.5" aria-label="当前素材识别进度"
                   isIndeterminate={total == null} value={total ? (progress?.completed ?? 0) / total * 100 : 0} />}

@@ -54,3 +54,12 @@ html { scrollbar-gutter: stable; }
   .catalog-filter-results { animation: catalog-filter-in 140ms ease-out; }
   @keyframes catalog-filter-in { from { opacity: .6; } to { opacity: 1; } }
 }
+
+.inference-track {
+  background-repeat: no-repeat;
+  background-origin: border-box;
+  background-image: linear-gradient(to right,
+    hsl(var(--heroui-default-300)) var(--orange-start),
+    #f59a32 var(--orange-start), #f59a32 var(--red-start),
+    #e5484d var(--red-start));
+}

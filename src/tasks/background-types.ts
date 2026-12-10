@@ -9,6 +9,8 @@ export interface WorkerActivity {
   id: number
   /** 线程当前承担的工作类别。 */
   kind: 'schedule' | 'ocr' | 'storage' | 'transfer'
+  /** OCR 会话报告的实际后端，准备期间未知。 */
+  provider?: 'webgpu' | 'wasm'
   /** 任务所属的项目名称，全局操作时省略。 */
   project?: string
   /** 当前阶段或退出状态。 */

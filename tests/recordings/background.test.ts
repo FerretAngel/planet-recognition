@@ -12,7 +12,7 @@ type Checkpoint = { asset: ProjectAsset | undefined; indices: number[] }
 declare const window: Window & Pick<typeof globalThis, 'Worker'> & { receivedFrames: number[] }
 
 test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复', async (budget, { browser, folder }) => {
-  const frameCount = budget === 4 ? 12 : 8
+  const frameCount = budget === 4 ? 32 : 12
   const server = await previewSite()
 
   /** 在独立读事务中检查已提交的帧数，不依赖页面预览或 Worker 回包。
@@ -76,6 +76,7 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
     clip,
   ])
   const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 } })
+  context.setDefaultTimeout(20_000)
   await context.addInitScript((limit) => {
     Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => limit })
     window.receivedFrames = []
@@ -91,7 +92,7 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
     }
     localStorage.setItem(
       'planet:recognition:settings',
-      JSON.stringify({ workers: limit, high: 0.65, low: 0.5 }),
+      JSON.stringify({ workers: limit, high: 0.65, low: 0.5, ...(limit === 4 && { version: 2 }) }),
     )
   }, budget)
   let page = await context.newPage()
@@ -110,13 +111,16 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('planet:recognition:settings')!))
   assert.strictEqual(stored.low, 0.51)
   assert.strictEqual(stored.high, 0.64)
+  // 旧版配额迁移为单核心，同时保留用户修改的阈值。
+  const initial = budget === 4 ? 4 : 1
+  assert.strictEqual(stored.workers, initial)
   await detail.setInputFiles(clip)
   await page.getByRole('button', { name: '全部开始' }).click()
   await page.getByRole('button', { name: '查看后台任务' }).click()
   const panel = page.getByRole('list', { name: '线程状态' })
-  await panel.getByText(budget === 1 ? '文字识别' : '文字识别 1', { exact: true }).waitFor()
-  assert.strictEqual(await panel.getByRole('listitem').count(), budget)
-  assert.strictEqual(await panel.getByText('初始项目', { exact: true }).count(), budget)
+  await panel.getByText('文字识别 1', { exact: true }).waitFor()
+  assert.strictEqual(await panel.getByRole('listitem').count(), initial + 1)
+  assert.strictEqual(await panel.getByText('初始项目', { exact: true }).count(), initial + 1)
   assert.strictEqual(await panel.getByText('后台续跑.mp4', { exact: false }).count(), 0)
   /** 等待浏览器完成真正的线程创建或退出。 */
   async function checkCount(count: number) {
@@ -127,28 +131,36 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
     }
     throw new Error('实际 Worker 数未达到 ' + count)
   }
-  await checkCount(budget)
-  const control = page.getByRole('slider')
+  await checkCount(initial + 1)
+  const control = page.getByRole('slider', { name: '推理核心上限' })
   if (budget === 4) {
-    // 在三个 OCR 线程均有在途帧时缩容，逐个释放后对同一视频重新扩容。
-    await page.waitForFunction(
-      () =>
-        document.querySelector<HTMLElement>('[aria-label="线程状态"]')?.innerText.match(/运行中/g)?.length ===
-        4,
-    )
+    // 预览、取消和提交分别验证，确认后才允许退出或创建实际线程。
+    const dialog = page.getByRole('dialog', {name:'调整推理核心'})
     await control.press('Home')
-    await panel.getByText('完成后退出', { exact: true }).first().waitFor()
+    await dialog.getByText(/预计释放约.*1200 MiB/).waitFor()
+    await dialog.getByText('取消', {exact:true}).click()
+    assert.strictEqual(await control.inputValue(), '4')
+    await checkCount(5)
+    await control.press('Home')
+    await dialog.getByRole('button', {name:'确认调整'}).click()
     await checkCount(2)
     await control.press('End')
-    await checkCount(4)
+    await dialog.getByText(/预计增加约.*1200 MiB/).waitFor()
+    await dialog.getByRole('alert').filter({hasText:/设备可能明显卡顿/}).waitFor()
+    await dialog.getByRole('button', {name:'确认调整'}).click()
+    await checkCount(5)
     assert.strictEqual(
       await page.evaluate(() => JSON.parse(localStorage.getItem('planet:recognition:settings')!).workers),
       4,
     )
+  } else if (budget === 1) {
+    await page.getByText('此设备可用 1 个推理核心').waitFor()
   } else {
-    assert(await control.isDisabled())
+    assert(await control.isEnabled())
   }
+  await panel.getByText('CPU', {exact:true}).first().waitFor()
   await page.keyboard.press('Escape')
+  await page.getByText(/预计剩余 \d/).first().waitFor()
   const expected = Array.from({ length: frameCount }, (_, i) => i)
   if (budget === 2) {
     // 以另一项目的详情作为重新进入的首个路由，恢复队列必须能独立发现原项目的任务。

@@ -46,6 +46,8 @@ interface Slot {
   number: number
   /** 将当前帧交回后释放，不再接收新帧。 */
   retiring?: boolean
+  /** 当前真正使用的后端，就绪前未知。 */
+  provider?: OcrEngine['provider']
   /** 原生工作线程。 */
   worker?: Worker
   /** 切回页面后核对同一在途帧的额外期限。 */
@@ -92,6 +94,7 @@ export class RecognitionTask {
   private speed?: number
   private speedTime?: number
   private speedCount = 0
+  private sampleStartCount = 0
   private wake?: () => void
   private result?: Promise<TaskProgress>
 
@@ -137,7 +140,7 @@ export class RecognitionTask {
     const displaySpeed = this.state === 'running' || this.state === 'finished' ? this.speed : undefined
     let remainingMs: number | undefined
     if (this.state === 'finished') remainingMs = 0
-    else if (displaySpeed && this.total !== null) {
+    else if (displaySpeed && this.total !== null && this.frames.length - this.sampleStartCount >= 2) {
       remainingMs = Math.round((1000 * Math.max(0, this.total - this.completedIds.size)) / displaySpeed)
     }
     return {
@@ -154,27 +157,29 @@ export class RecognitionTask {
   }
 
   /** 读取真实 OCR 槽位，编号在扩缩容和重试期间保持稳定。
-   * @returns {{number:number,status:string}[]} 当前仍占用配额的子线程。
+   * @returns {Array} 当前识别槽位的编号、实际后端与状态。
    */
   get workerStates() {
-    if (this.inline) return []
     return this.slots.map(slot => ({
       number: slot.number,
+      provider: this.inline ? this.inlineEngine?.provider : slot.provider,
       status: slot.retiring ? '完成后退出' : slot.retried ? '恢复中' : !slot.ready ? '准备中' :
         slot.current ? '运行中' : '空闲',
     }))
   }
 
-  /** 调整当前素材的并发。优先保留忙碌槽位，多余在途帧返回后才释放。
+  /** 调整当前素材的并发。优先保留主槽位和忙碌槽位，多余在途帧返回后才释放。
    * @param {number} limit 允许同时使用的 OCR 子线程数。
    * @returns {void} 调整后的实际分配通过进度消息发布。
    */
   setWorkerLimit(limit: number): void {
+    if (!Number.isInteger(limit) || limit < 1 || limit > maxWorkers() || this.workerLimit === limit) return
     this.workerLimit = limit
+    this.resetSpeed()
     if (this.inline || !this.slots.length || this.abort.signal.aborted) return
     const remaining = this.total === null ? limit : this.total - this.completedIds.size
     const target = Math.min(limit, Math.max(1, remaining))
-    const byPriority = [...this.slots].sort((a,b) => Number(!!b.current) - Number(!!a.current))
+    const byPriority = [...this.slots].sort((a,b) => Number(b.number === 1) - Number(a.number === 1) || Number(!!b.current) - Number(!!a.current))
     for (const [index,slot] of byPriority.entries()) {
       slot.retiring = index >= target
       if (slot.retiring && !slot.current) this.releaseSlot(slot)
@@ -281,7 +286,7 @@ export class RecognitionTask {
   private resetSpeed(): void {
     const running = this.state === 'running' && (typeof document === 'undefined' || !document.hidden) && !this.slots.some((slot) => slot.retried)
     this.speedTime = running ? performance.now() : undefined
-    this.speedCount = this.frames.length
+    this.sampleStartCount = this.speedCount = this.frames.length
     this.speed = undefined
   }
 
@@ -292,7 +297,8 @@ export class RecognitionTask {
     if (this.speedTime === undefined) return
     const time = performance.now()
     const elapsed = time - this.speedTime
-    if (elapsed <= 0 || (this.speed !== undefined && elapsed < 1000)) return
+    // 至少按一秒的窗口统计整个池；极短素材在最后一帧结算。
+    if (elapsed <= 0 || (elapsed < 1000 && this.completedIds.size !== this.total)) return
     const rate = ((this.frames.length - this.speedCount) * 1000) / elapsed
     const weight = 1 - Math.exp(-elapsed / 5000)
     this.speed = this.speed === undefined ? rate : this.speed + weight * (rate - this.speed)
@@ -328,8 +334,11 @@ export class RecognitionTask {
         copy.close()
       }
     } else {
+      const provider = this.inlineEngine!.provider
       this.inlinePending = this.inlineEngine!.recognize({ ...current, frame: copy }).then(result => {
-        if (!this.abort.signal.aborted) this.acceptFrame(slot, result)
+        if (this.abort.signal.aborted) return
+        if (provider !== this.inlineEngine?.provider) this.resetSpeed()
+        this.acceptFrame(slot, result)
       }).catch(error => this.fail(String(error))).finally(() => copy.close())
     }
     slot.cancel = foregroundTimeout(120_000, () => this.retryFrame(slot))
@@ -382,7 +391,7 @@ export class RecognitionTask {
     this.completedIds.add(result.index)
     this.frames.push(result)
     if (slot.retiring) this.releaseSlot(slot)
-    if (recovered) this.resetSpeed()
+    if (recovered || slot.retiring) this.resetSpeed()
     else this.measureSpeed()
     if (this.state === 'pausing' && this.slots.every(entry => !entry.current)) this.state = 'paused'
     this.notify(result)
@@ -397,6 +406,7 @@ export class RecognitionTask {
     const slot: Slot = previous ?? { number:this.nextNumber++, worker, ready: false, retried: false }
     slot.worker = worker
     slot.ready = false
+    slot.provider = undefined
     if (!previous) this.slots.push(slot)
     /** 验证回调属于仍然活跃的线程实例，忽略迟到的老线程消息。
      * @returns {boolean} 该线程仍拥有本槽位。
@@ -421,6 +431,8 @@ export class RecognitionTask {
         if (slot.ready) return
         slot.cancel?.()
         slot.ready = true
+        slot.provider = data.provider
+        this.resetSpeed()
         try {
           if (slot.current) this.sendFrame(slot)
         } catch (error) {
@@ -430,10 +442,13 @@ export class RecognitionTask {
         this.notify()
         return
       }
-      if (data.type === 'result') this.acceptFrame(slot, data.frame)
-      else this.fail('识别线程返回未知消息')
+      if (data.type === 'result') {
+        if (slot.provider !== data.provider) this.resetSpeed()
+        slot.provider = data.provider
+        this.acceptFrame(slot, data.frame)
+      } else this.fail('识别线程返回未知消息')
     }
-    worker.postMessage({ type: 'init', taskId: this.id, catalog: this.catalog, preferGpu: !previous })
+    worker.postMessage({ type: 'init', taskId: this.id, catalog: this.catalog, preferGpu: slot.number === 1 && !previous })
   }
 
   /** 仅在有可用消费者时拉取一帧，暂停期间最多保留一个尚未分发的解码帧。
@@ -453,6 +468,7 @@ export class RecognitionTask {
     let frames: AsyncGenerator<DecodedFrame> | undefined
     let pending: DecodedFrame | undefined
     let dispatched = 0
+    let startedInference = false
     try {
       if (this.abort.signal.aborted) throw new Error('任务已终止')
       const signal = this.abort.signal
@@ -487,7 +503,8 @@ export class RecognitionTask {
       }
       if (this.state === 'initializing') {
         if (!this.inline) {
-          const count = Math.min(this.total ?? this.workerLimit, this.workerLimit)
+          const remaining = this.total === null ? this.workerLimit : Math.max(1, this.total - this.completedIds.size)
+          const count = Math.min(remaining, this.workerLimit)
           try {
             for (let i = 0; i < count; i++) this.openWorker()
           } catch (error) {
@@ -508,7 +525,7 @@ export class RecognitionTask {
         this.notify()
       }
       while (this.state !== 'stopping' && this.state !== 'error') {
-        if (this.state === 'initializing' && this.slots.every((slot) => slot.ready)) {
+        if (this.state === 'initializing' && this.slots.some((slot) => slot.ready)) {
           this.state = 'running'
           this.resetSpeed()
           this.notify()
@@ -551,6 +568,11 @@ export class RecognitionTask {
           pending = next.value
           // 解码等待期间可能发生暂停、终止或线程错误，重新检查状态。
           continue
+        }
+        // 断点前已保存的帧只需跳过，不计入本次推理采样时间。
+        if (!startedInference) {
+          startedInference = true
+          this.resetSpeed()
         }
         slot.current = pending
         pending = undefined

@@ -10,7 +10,7 @@ export interface Thresholds {
 
 /** 新任务启动时复制并锁定的运行参数。 */
 export interface TaskSettings extends Thresholds {
-  /** 整个页面的 Worker 数量上限，含调度线程。 */
+  /** 可同时识别帧的计算核心上限，首个优先使用 GPU。 */
   workers: number
 }
 
@@ -44,12 +44,14 @@ export function validThresholds(values: Thresholds): boolean {
  */
 export function loadSettings(): TaskSettings {
   const maximum = maxWorkers()
-  const minimum = Math.min(2, maximum)
-  const defaults = { ...defaultThresholds, workers: Math.max(minimum, maximum - 2) }
+  const defaults = { ...defaultThresholds, workers: 1 }
   try {
-    const saved: TaskSettings = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (validThresholds(saved) && Number.isInteger(saved.workers) && saved.workers > 0) {
-      return { high: saved.high, low: saved.low, workers: Math.max(minimum, Math.min(saved.workers, maximum)) }
+    const saved: TaskSettings & { version?: number } = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    if (validThresholds(saved)) {
+      // 旧版本把调度线程计入配额，升级时沿用阈值并恢复单核心默认值。
+      const workers = saved.version === 2 && Number.isInteger(saved.workers)
+        ? Math.max(1, Math.min(saved.workers, maximum)) : 1
+      return { high: saved.high, low: saved.low, workers }
     }
   } catch {
     /* 存储不可读时可以使用默认值。 */
@@ -65,10 +67,10 @@ export function saveSettings(settings: TaskSettings): void {
   if (
     !validThresholds(settings) ||
     !Number.isInteger(settings.workers) ||
-    settings.workers < Math.min(2, maxWorkers()) ||
+    settings.workers < 1 ||
     settings.workers > maxWorkers()
   ) {
     throw new Error('置信度阈值或并发数超出范围')
   }
-  localStorage.setItem(storageKey, JSON.stringify(settings))
+  localStorage.setItem(storageKey, JSON.stringify({ ...settings, version: 2 }))
 }
