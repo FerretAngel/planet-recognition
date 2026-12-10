@@ -6,7 +6,6 @@ import {
   Card,
   CardBody,
   Chip,
-  Input,
   Modal,
   ModalBody,
   ModalContent,
@@ -37,8 +36,11 @@ import {
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Catalog } from '../catalog'
 import { canControl } from '../projects/types'
+import { buildReport, type CollectionReport } from '../reports/collection'
 import type { ProjectObservation } from '../tasks/results'
+import { CollectionReportDialog } from './CollectionReportDialog'
 import { EvidenceDialog } from './EvidenceDialog'
+import { ProjectProfileDialog } from './ProjectProfileDialog'
 import { formatBytes } from './ProjectsPage'
 import { ResultBrowser } from './ResultBrowser'
 import { SettingsDialog } from './SettingsDialog'
@@ -111,7 +113,8 @@ function duration(ms: number): string {
 export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
   const view = useRecognitionSession({ id, catalog })
   const { project, assets, running, busy, results, overrides, pendingIds, unsavedIds } = view
-  const [draftName, setDraftName] = useState<string | null>(null)
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [report, setReport] = useState<CollectionReport>()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
   const [stopTarget, setStopTarget] = useState<{ ids: string[]; name?: string }>()
@@ -191,9 +194,9 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
                 isIconOnly
                 variant="light"
                 size="sm"
-                aria-label="重命名项目"
+                aria-label="编辑项目资料"
                 isDisabled={!!busy}
-                onPress={() => setDraftName(project.name)}
+                onPress={() => setEditingProfile(true)}
               >
                 <Pencil size={15} />
               </Button>
@@ -265,6 +268,15 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
                     onPress={view.writeExport}
                   >
                     导出数据
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    startContent={<FileImage size={14} />}
+                    isDisabled={!canTransfer}
+                    onPress={() => setReport(buildReport(project, view.catalog, collected))}
+                  >
+                    导出统计图片
                   </Button>
                 </div>
               </div>
@@ -554,31 +566,16 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
           </ModalContent>
         </Modal>
       )}
-      {draftName !== null && (
-        <Modal isOpen onClose={() => setDraftName(null)} placement="auto">
-          <ModalContent>
-            <form
-              onSubmit={async (event) => {
-                event.preventDefault()
-                if (draftName.trim() && (await view.rename(draftName.trim()))) setDraftName(null)
-              }}
-            >
-              <ModalHeader>重命名项目</ModalHeader>
-              <ModalBody>
-                <Input label="项目名称" autoFocus value={draftName} onValueChange={setDraftName} isRequired />
-              </ModalBody>
-              <ModalFooter>
-                <Button variant="flat" onPress={() => setDraftName(null)}>
-                  取消
-                </Button>
-                <Button type="submit" color="primary" isDisabled={!!busy || !draftName.trim()}>
-                  确定
-                </Button>
-              </ModalFooter>
-            </form>
-          </ModalContent>
-        </Modal>
+      {editingProfile && project && (
+        <ProjectProfileDialog
+          initial={project}
+          busy={!!busy}
+          error={view.error}
+          onSave={view.saveProfile}
+          onClose={() => setEditingProfile(false)}
+        />
       )}
+      {report && <CollectionReportDialog data={report} onClose={() => setReport(undefined)} />}
       {settingsOpen && (
         <SettingsDialog
           initial={view.settings}

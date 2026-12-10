@@ -5,6 +5,7 @@ import type { FrameEvidence } from '../recognition/types'
 import { dataRequest as request } from '../tasks/background'
 import type { TaskSettings } from '../tasks/settings'
 import type { ImportPreview } from './journal'
+import type { ProjectProfile } from './profile'
 import type {
   AssetKind,
   AssetMeta,
@@ -89,7 +90,16 @@ export async function loadProject(id: string): Promise<LoadedProject> {
  * @returns {Promise<ProjectSummary>} 已保存名称后的项目。
  */
 export function renameProject(id: string, name: string): Promise<ProjectSummary> {
-  return request({ op: 'rename', id, name })
+  return request({ op: 'profile', id, profile: { name }, nameOnly: true })
+}
+
+/** 一次事务内保存项目资料，可清空可选字段。
+ * @param {string} id 项目标识。
+ * @param {ProjectProfile} profile 完整编辑草稿。
+ * @returns {Promise<ProjectSummary>} 保存后的项目摘要。
+ */
+export function saveProjectProfile(id: string, profile: ProjectProfile): Promise<ProjectSummary> {
+  return request({ op: 'profile', id, profile })
 }
 
 /** 持久保存一个图鉴的人工决定。

@@ -7,6 +7,7 @@ import type { ModelResources } from '../models'
 import type { FrameEvidence } from '../recognition/types'
 import { deriveResults } from '../tasks/results'
 import { type ImportPreview, type Journal, journalIds, makeJournal, readJournal } from './journal'
+import { type ProjectProfile, validateProfile } from './profile'
 import type {
   CollectionOverrides,
   DataRequest,
@@ -20,11 +21,9 @@ import { canControl, type ProgressReceipt, type QueueUpdate } from './types'
 import { validateAsset, validateCatalog, validateFrames } from './validate'
 
 /** 独立于任何识别素材的项目元信息。 */
-interface ProjectRecord {
+interface ProjectRecord extends ProjectProfile {
   /** 项目标识。 */
   id: string
-  /** 项目名称。 */
-  name: string
   /** 创建时间。 */
   createdAt: number
   /** 最近修改时间。 */
@@ -349,7 +348,7 @@ async function mutate(
   db: IDBPDatabase<ProjectsDB>,
   action: Extract<
     DataRequest,
-    { op: 'rename' | 'collect' | 'add' | 'reset' | 'relink' | 'progress' | 'cleanup' | 'control' }
+    { op: 'profile' | 'collect' | 'add' | 'reset' | 'relink' | 'progress' | 'cleanup' | 'control' }
   >,
   onProgress?: () => void,
 ): Promise<ProjectSummary | ProjectAsset | QueueUpdate | ProgressReceipt | null> {
@@ -362,10 +361,10 @@ async function mutate(
   const tx = editProject(db)
   try {
     const project = requireProject(await tx.objectStore('projects').get(action.id))
-    if (action.op === 'rename') {
-      const name = action.name.trim()
-      if (!name) throw new Error('项目名称不能为空')
-      project.name = name
+    if (action.op === 'profile') {
+      const profile = validateProfile(action.profile)
+      if (action.nameOnly) project.name = profile.name
+      else Object.assign(project, profile)
       return await finish(tx, project)
     }
     if (action.op === 'collect') {
@@ -699,7 +698,7 @@ export async function executeData<T = unknown>(action: DataRequest, onProgress?:
         result = await homeProject(db, action.catalogSha, action.lastId)
         break
       case 'cleanup':
-      case 'rename':
+      case 'profile':
       case 'collect':
       case 'add':
       case 'reset':

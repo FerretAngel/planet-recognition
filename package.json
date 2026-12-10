@@ -1,6 +1,6 @@
 {
   "name": "planet-recognition",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -43,6 +43,7 @@
     "lucide-react": "^1.89.0",
     "mediabunny": "^1.30.0",
     "onnxruntime-web": "1.22.0",
+    "qrcode": "1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tailwindcss": "^4.3.5",
@@ -52,6 +53,7 @@
     "@biomejs/biome": "2.6.10",
     "@types/clipper-lib": "^6.4.0",
     "@types/node": "^22.20.7",
+    "@types/qrcode": "1.5.6",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "playwright-core": "^1.56.1",

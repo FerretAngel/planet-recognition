@@ -1,9 +1,11 @@
 /** 将项目持久化数据与后台识别事件合并为可订阅的页面视图。 */
+
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { Catalog } from '../catalog'
 import { modelVersion } from '../models'
 import * as db from '../projects'
 import type { ImportPreview } from '../projects/journal'
+import type { ProjectProfile } from '../projects/profile'
 import type { QueueAction } from '../projects/types'
 import type { FrameEvidence } from '../recognition/types'
 import { background, type ProjectEvent } from '../tasks/background'
@@ -388,13 +390,13 @@ class ProjectSession {
     }
   }
 
-  /** 项目重命名即时落盘。
-   * @param {string} name 新名称。
+  /** 保存用户确认的项目资料。
+   * @param {ProjectProfile} profile 项目名称和游戏内资料。
    * @returns {Promise<boolean>} 写入是否成功。
    */
-  rename = (name: string) =>
-    this.perform('正在保存名称', async () => {
-      this.accept(await db.renameProject(this.id, name))
+  saveProfile = (profile: ProjectProfile) =>
+    this.perform('正在保存项目资料', async () => {
+      this.accept(await db.saveProjectProfile(this.id, profile))
     })
 
   /** 查询卡片最终收集状态，以人工决定覆盖全部素材。
@@ -570,7 +572,7 @@ export function useRecognitionSession({ id, catalog }: { id: string; catalog: Ca
   useEffect(() => session.mount(), [session])
   return {
     ...state,
-    rename: session.rename,
+    saveProfile: session.saveProfile,
     isCollected: session.isCollected,
     setCollected: session.setCollected,
     addFiles: session.addFiles,

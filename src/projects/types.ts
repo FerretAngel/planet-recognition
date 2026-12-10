@@ -1,7 +1,9 @@
 /** 项目、视频或截图素材、本地空间及后台数据操作的接口。 */
+
 import type { Catalog } from '../catalog'
 import type { FrameEvidence } from '../recognition/types'
 import type { TaskSettings } from '../tasks/settings'
+import type { ProjectProfile } from './profile'
 
 /** 素材对应的输入类型。 */
 export type AssetKind = 'video' | 'image'
@@ -106,11 +108,9 @@ export interface ProjectBytes {
 }
 
 /** 项目列表使用的摘要。 */
-export interface ProjectSummary {
+export interface ProjectSummary extends ProjectProfile {
   /** 位于本设备的项目 ID。 */
   id: string
-  /** 用户可修改的项目名。 */
-  name: string
   /** 创建时间，Unix 毫秒。 */
   createdAt: number
   /** 最近写入时间，Unix 毫秒。 */
@@ -197,7 +197,7 @@ export type DataRequest =
   | { op: 'control'; id: string; action: QueueAction; assetIds: string[] }
   | { op: 'load' | 'summary' | 'delete'; id: string }
   | { op: 'cleanup'; id: string; target: CleanupTarget; revision: number }
-  | { op: 'rename'; id: string; name: string }
+  | { op: 'profile'; id: string; profile: ProjectProfile; nameOnly?: boolean }
   | { op: 'collect'; id: string; itemId: number; collected: boolean }
   | {
       op: 'add'

@@ -499,7 +499,7 @@ async function handle(data: Request & { id: number }) {
           for (const project of result as ProjectSummary[]) projectNames.set(project.id, project.name)
         } else if (
           data.action.op === 'load' ||
-          data.action.op === 'rename' ||
+          data.action.op === 'profile' ||
           data.action.op === 'create' ||
           data.action.op === 'import'
         ) {

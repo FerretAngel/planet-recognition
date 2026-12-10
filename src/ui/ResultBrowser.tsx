@@ -1,7 +1,7 @@
 /** 用项目图鉴的稳定顺序渲染随页面滚动的虚拟网格，收集状态和识别证据独立筛选。 */
 import { Button, Input, Tab, Tabs } from '@heroui/react'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
-import { Images, Minus, Plus, Search } from 'lucide-react'
+import { ArrowUpRight, Images, Minus, Plus, Search } from 'lucide-react'
 import { memo, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Catalog, CatalogItem, Category } from '../catalog'
 import type { ProjectItemResult } from '../tasks/results'
@@ -26,6 +26,14 @@ interface ItemProps {
 
 const itemAction = 'h-8 min-w-0 flex-1 gap-1 rounded-medium px-1 text-xs sm:text-small'
 
+// 个别变体仅收录在总表中，木材「竹子」与树木共用名称。
+const wikiSections = new Map<number, [string, string]>([
+  [56203, ['雏菊', '淡粉雏菊株']],
+  [56220, ['花卉图鉴', '雾绒紫罗兰株']],
+  [56243, ['大花马齿苋', '绮霞大花马齿苋株']],
+  [30109, ['杂物', '从竹子上掉落的一节竹子']],
+])
+
 /** 在同一固定操作栏中展示收集切换及可选的证据入口。
  * @param {ItemProps} props 图鉴数据、本项状态与操作。
  * @returns {JSX.Element} 左图右文的图鉴卡片。
@@ -39,6 +47,11 @@ const ItemCard = memo(function ItemCard({
   toggle,
   inspect,
 }: ItemProps) {
+  const section = wikiSections.get(item.id)
+  const wikiUrl =
+    'https://wiki.biligame.com/xbgd/' +
+    encodeURIComponent(section?.[0] ?? item.name) +
+    (section ? '#:~:text=' + encodeURIComponent(section[1]) : '')
   return (
     <article
       aria-label={item.name}
@@ -58,7 +71,20 @@ const ItemCard = memo(function ItemCard({
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="my-auto min-w-0">
-          <h4 className="break-words text-base font-semibold leading-snug sm:text-lg">{item.name}</h4>
+          <div className="flex items-start justify-between gap-2">
+            <h4 className="min-w-0 break-words text-base font-semibold leading-snug sm:text-lg">
+              {item.name}
+            </h4>
+            <a
+              className="inline-flex min-h-6 shrink-0 items-center gap-0.5 rounded-small text-xs text-default-600 hover:underline focus-visible:outline-primary"
+              href={wikiUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={item.name + '的 BWIKI 词条（新标签页）'}
+            >
+              BWIKI <ArrowUpRight size={12} aria-hidden />
+            </a>
+          </div>
           <p className="text-xs leading-relaxed text-default-600 sm:text-small">
             {category}
             {item.subcategory && item.subcategory !== category ? ' · ' + item.subcategory : ''}

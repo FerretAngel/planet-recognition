@@ -108,3 +108,25 @@ html {
     #e5484d var(--red-start)
   );
 }
+
+/* 以预览区的可用宽高约束图片，鼠标感应区域随每张模板的实际比例缩放。 */
+.report-preview-stage {
+  container-type: size;
+}
+.report-preview-card img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100cqw;
+  max-height: 100cqh;
+  pointer-events: none;
+}
+@media (any-hover: hover) and (prefers-reduced-motion: no-preference) {
+  .report-preview-card img {
+    transform: perspective(900px) var(--preview-tilt, rotateX(0deg) rotateY(0deg));
+    transition: transform 220ms ease-out;
+  }
+  .report-preview-card:hover img {
+    transition-duration: 90ms;
+  }
+}
