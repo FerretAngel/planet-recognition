@@ -3,7 +3,7 @@ import { parse, resolve } from 'node:path'
 
 export const recordingPath = resolve(process.env.RECORDING_PATH || 'input/PixPin_2026-12-08_16-49-03.mp4')
 const { dir, name } = parse(recordingPath)
-export const expectedPath = resolve(process.env.EXPECTED_PATH || resolve(dir, name + '.expected.json'))
+export const expectedPath = resolve(process.env.EXPECTED_PATH || resolve(dir, `${name}.expected.json`))
 
 /** 人工标注的录屏摘要与分类计数，用于核对整段识别结果。 */
 export interface RecordingExpectation {

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { assert } from 'vitest'
 import type { ProjectAsset } from '../../src/projects/types'
-import { previewSite, test } from '../browser-fixtures.ts'
+import { localUrl, previewSite, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 /** 观察到的素材及其已提交的原片帧号。 */
@@ -97,7 +97,7 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
   }, budget)
   let page = await context.newPage()
   const cdp = await context.newCDPSession(page)
-  await page.goto(server.resolvedUrls!.local[0])
+  await page.goto(localUrl(server))
   const detail = page.getByLabel('选择视频或截图')
   await detail.waitFor({ state: 'attached', timeout: 75_000 })
   const firstProject = page.url()
@@ -108,7 +108,15 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
   await thumbs.first().press('ArrowRight')
   await thumbs.last().press('ArrowLeft')
   await settings.getByRole('button', { name: '应用设置' }).click()
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('planet:recognition:settings')!))
+  /** 读取页面持久化的识别设置。
+   * @returns {{low:number, high:number, workers:number}} 已应用的阈值和线程数。
+   */
+  function readStoredSettings() {
+    const raw = localStorage.getItem('planet:recognition:settings')
+    if (!raw) throw new Error('页面未保存识别设置')
+    return JSON.parse(raw)
+  }
+  const stored = await page.evaluate(readStoredSettings)
   assert.strictEqual(stored.low, 0.51)
   assert.strictEqual(stored.high, 0.64)
   // 旧版配额迁移为单核心，同时保留用户修改的阈值。
@@ -129,7 +137,7 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
       if (targetInfos.filter((target) => target.type === 'worker').length === count) return
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
-    throw new Error('实际 Worker 数未达到 ' + count)
+    throw new Error(`实际 Worker 数未达到 ${count}`)
   }
   await checkCount(initial + 1)
   const control = page.getByRole('slider', { name: '推理核心上限' })
@@ -152,10 +160,7 @@ test.for([1, 2, 4])('使用 %i 个线程时跨项目处理并从检查点恢复'
       .waitFor()
     await dialog.getByRole('button', { name: '确认调整' }).click()
     await checkCount(5)
-    assert.strictEqual(
-      await page.evaluate(() => JSON.parse(localStorage.getItem('planet:recognition:settings')!).workers),
-      4,
-    )
+    assert.strictEqual((await page.evaluate(readStoredSettings)).workers, 4)
   } else if (budget === 1) {
     await page.getByText('此设备可用 1 个推理核心').waitFor()
   } else {

@@ -25,10 +25,10 @@ import { useRelease } from './ReleaseManager'
  * @returns {string} 含单位的大小。
  */
 export function formatBytes(value: number): string {
-  if (value < 1024) return value + ' B'
-  if (value < 1024 ** 2) return (value / 1024).toFixed(1) + ' KiB'
-  if (value < 1024 ** 3) return (value / 1024 ** 2).toFixed(1) + ' MiB'
-  return (value / 1024 ** 3).toFixed(2) + ' GiB'
+  if (value < 1024) return `${value} B`
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KiB`
+  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MiB`
+  return `${(value / 1024 ** 3).toFixed(2)} GiB`
 }
 
 /** 浏览本机项目并进入独立工作区。
@@ -87,7 +87,7 @@ export function ProjectsPage({ catalog, navigate }: { catalog: Catalog; navigate
     setError('')
     try {
       const project = await createProject(catalog)
-      navigate('/projects/' + encodeURIComponent(project.id))
+      navigate(`/projects/${encodeURIComponent(project.id)}`)
     } catch (reason) {
       setError(String(reason))
     } finally {
@@ -170,7 +170,7 @@ export function ProjectsPage({ catalog, navigate }: { catalog: Catalog; navigate
                     <Button
                       variant="light"
                       className="h-auto min-w-0 flex-1 justify-start gap-3 whitespace-normal p-2 text-left"
-                      onPress={() => navigate('/projects/' + encodeURIComponent(item.id))}
+                      onPress={() => navigate(`/projects/${encodeURIComponent(item.id)}`)}
                     >
                       <Folder size={22} aria-hidden className="shrink-0 text-default-500" />
                       <span className="grid min-w-0 flex-1 gap-1">
@@ -189,7 +189,7 @@ export function ProjectsPage({ catalog, navigate }: { catalog: Catalog; navigate
                       variant="light"
                       color="danger"
                       isIconOnly
-                      aria-label={'删除项目 ' + item.name}
+                      aria-label={`删除项目 ${item.name}`}
                       isDisabled={!!busy}
                       onPress={() => setSelected(item)}
                     >
@@ -226,7 +226,7 @@ export function ProjectsPage({ catalog, navigate }: { catalog: Catalog; navigate
                     label="浏览器估算占用"
                     value={Math.min(100, (space.usage / space.quota) * 100)}
                     showValueLabel
-                    valueLabel={formatBytes(space.usage) + ' / ' + formatBytes(space.quota)}
+                    valueLabel={`${formatBytes(space.usage)} / ${formatBytes(space.quota)}`}
                   />
                 </>
               )}

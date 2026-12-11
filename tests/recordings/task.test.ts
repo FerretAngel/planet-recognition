@@ -6,7 +6,7 @@ import { assert } from 'vitest'
 import type { Catalog } from '../../src/catalog'
 import type { FrameEvidence } from '../../src/recognition/types'
 import type { TaskSettings } from '../../src/tasks/settings'
-import { serve, test } from '../browser-fixtures.ts'
+import { localUrl, serve, test } from '../browser-fixtures.ts'
 import type { RecordingExpectation } from '../recording.ts'
 import { expectedPath, recordingPath } from '../recording.ts'
 
@@ -28,7 +28,7 @@ test('整段录屏可暂停并恢复，收集数量与人工标注一致', { tim
   page.on('console', (message) => {
     if (message.text().startsWith('识别进度')) console.log(message.text())
   })
-  await page.goto(server.resolvedUrls!.local[0])
+  await page.goto(localUrl(server))
   await page.evaluate(() => {
     const input = document.createElement('input')
     input.type = 'file'
@@ -41,7 +41,8 @@ test('整段录屏可暂停并恢复，收集数量与人工标注一致', { tim
       const { loadCatalog } = await import('/src/catalog.ts')
       const { RecognitionTask } = await import('/src/tasks/scheduler.ts')
       const { loadSettings } = await import('/src/tasks/settings.ts')
-      const file = document.querySelector<HTMLInputElement>('#full-run-video')!.files![0]
+      const file = document.querySelector<HTMLInputElement>('#full-run-video')?.files?.[0]
+      if (!file) throw new Error('文件输入框缺少测试素材')
       const catalog = await loadCatalog()
       const settings = {
         ...loadSettings(),

@@ -36,7 +36,7 @@ export default defineConfig({
           `catalog/${current.sha}/catalog.json`,
         ]
         for (const folder of ['assets', 'icons']) {
-          for (const path of await readdir(join(dir, folder))) paths.push(folder + '/' + path)
+          for (const path of await readdir(join(dir, folder))) paths.push(`${folder}/${path}`)
         }
         // 仅用户确认后才读取新版本资源清单。摘要防止部署切换时混用两个版本。
         const assets = await Promise.all(

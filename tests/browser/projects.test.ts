@@ -3,7 +3,7 @@ import { assert } from 'vitest'
 import type { Catalog } from '../../src/catalog'
 import type { AssetMeta, ProjectSummary } from '../../src/projects/types'
 import type { TaskSettings } from '../../src/tasks/settings'
-import { serve, test } from '../browser-fixtures.ts'
+import { localUrl, serve, test } from '../browser-fixtures.ts'
 
 /** 同一页面中跨配额测试阶段共享的项目和素材。 */
 declare const window: Window & {
@@ -33,8 +33,8 @@ test('项目写入可回滚，备份往返保留收集进度并隔离项目', as
     ],
   })
   const page = await browser.newPage()
-  const url = server.resolvedUrls!.local[0]
-  await page.goto(url + '__project-check')
+  const url = localUrl(server)
+  await page.goto(`${url}__project-check`)
   await page.locator('input').setInputFiles({
     name: 'quota.mp4',
     mimeType: 'video/mp4',
@@ -63,17 +63,18 @@ test('项目写入可回滚，备份往返保留收集进度并隔离项目', as
       categories,
       items: categories.map(({ key }, i) => ({
         id: i + 1,
-        name: '样本' + i,
+        name: `样本${i}`,
         category: key,
         journalKey: keys[i],
         subcategory: '测试类型',
-        icon: 'catalog/' + sha + '/icons/' + (i + 1) + '.png',
+        icon: `catalog/${sha}/icons/${i + 1}.png`,
       })),
       groupTotals: {},
     }
     const first = await api.createProject(catalog)
     const second = await api.createProject(catalog)
-    const file = document.querySelector<HTMLInputElement>('input')!.files![0]
+    const file = document.querySelector<HTMLInputElement>('input')?.files?.[0]
+    if (!file) throw new Error('文件输入框缺少测试素材')
     const settings = { workers: 1, high: 0.8, low: 0.5 }
     const meta = { width: 1152, height: 648, duration: 76.6 }
     window.test = { api, catalog, first, second, file, settings, meta }
@@ -113,7 +114,9 @@ test('项目写入可回滚，备份往返保留收集进度并隔离项目', as
     ])
     check(await rejects(() => api.setCollected(first.id, 999, true)), '接受了目录以外的 ID')
     const screen = new OffscreenCanvas(4, 4)
-    screen.getContext('2d')!.fillRect(0, 0, 4, 4)
+    const context = screen.getContext('2d')
+    if (!context) throw new Error('无法取得测试画布的 2D 上下文')
+    context.fillRect(0, 0, 4, 4)
     const shot = new File([await screen.convertToBlob({ type: 'image/png' })], '补录.png', {
       type: 'image/png',
     })

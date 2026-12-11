@@ -46,7 +46,8 @@ export function buildReport(
   )
   let count = 0
   for (const item of catalog.items) {
-    const group = groups.get(item.category)!
+    const group = groups.get(item.category)
+    if (!group) throw new Error(`图鉴缺少分类：${item.category}`)
     group.total++
     if (collected.has(item.id)) {
       group.collected++

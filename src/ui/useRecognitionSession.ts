@@ -426,7 +426,7 @@ class ProjectSession {
       const overrides = { ...this.state.overrides }
       if (previous === undefined) delete overrides[id]
       else overrides[id] = previous
-      this.publish({ overrides, error: '收集状态保存失败。' + String(error) })
+      this.publish({ overrides, error: `收集状态保存失败。${String(error)}` })
     } finally {
       const pendingIds = new Set(this.state.pendingIds)
       pendingIds.delete(id)
@@ -471,7 +471,7 @@ class ProjectSession {
           const asset = await db.addAsset(this.id, file, kind, meta, settings, modelVersion)
           this.publish({ assets: [...this.state.assets, { ...asset, frames: [], original: file }] })
         } catch (reason) {
-          errors.push(file.name + '：' + String(reason))
+          errors.push(`${file.name}：${String(reason)}`)
         }
       }
       if (signal.aborted) return
@@ -530,7 +530,7 @@ class ProjectSession {
     this.perform('正在导出手账', async () => {
       const { project, unsavedIds } = this.state
       if (!project || unsavedIds.size) throw new Error('请先保存识别结果再导出手账')
-      download(await db.exportProject(this.id), project.name + '-手账-v4.json')
+      download(await db.exportProject(this.id), `${project.name}-手账-v4.json`)
     })
 
   /** 比较用户选中的文件与当前项目。

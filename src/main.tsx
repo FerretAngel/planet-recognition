@@ -8,7 +8,9 @@ import { ThemeSwitch } from './ui/ThemeSwitch'
 import { Workspace } from './ui/Workspace'
 import './styles.css'
 
-createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')
+if (!root) throw new Error('页面缺少应用挂载节点')
+createRoot(root).render(
   <HeroUIProvider locale="zh-CN" reducedMotion="user">
     <ReleaseManager>
       <InitGate>

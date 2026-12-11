@@ -19,7 +19,8 @@ export async function replayColors(file: File, timestamps: number[]) {
   const cv = await cvReady
   const video = await openVideo(file)
   const canvas = new OffscreenCanvas(1, 1)
-  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  if (!context) throw new Error('无法取得测试画布的 2D 上下文')
   let completed = 0
   let batch: FrameEvidence[] = []
   try {
@@ -27,13 +28,13 @@ export async function replayColors(file: File, timestamps: number[]) {
       const scope = new MatScope()
       try {
         if (source.index !== completed || source.timestampUs !== timestamps[completed]) {
-          throw new Error('重放解码帧号或微秒时间戳不一致：' + source.index)
+          throw new Error(`重放解码帧号或微秒时间戳不一致：${source.index}`)
         }
         const offset = completed % 32
         if (offset === 0) batch = await window.readOriginalBatch(completed, 32)
         const evidence = batch[offset]
         if (evidence.index !== source.index || evidence.timestampUs !== source.timestampUs) {
-          throw new Error('OCR 记录属于其他帧：' + evidence.index)
+          throw new Error(`OCR 记录属于其他帧：${evidence.index}`)
         }
         if (evidence.lines.some((line) => line.candidateIds.length)) {
           // 与 createFrameRecognizer 一致，使用原始 VideoFrame、OffscreenCanvas、BGR 和 HSV 转换。

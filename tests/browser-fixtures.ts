@@ -30,6 +30,16 @@ export const test = base.extend<{ browser: import('playwright-core').Browser; fo
   },
 })
 
+/** 读取 Vite 实际监听的本地地址，包括预览站点的部署路径。
+ * @param {import('vite').ViteDevServer | import('vite').PreviewServer} server 已启动的测试服务。
+ * @returns {string} 浏览器可以访问的本地地址。
+ */
+export function localUrl(server: import('vite').ViteDevServer | import('vite').PreviewServer): string {
+  const url = server.resolvedUrls?.local[0]
+  if (!url) throw new Error('测试服务缺少可访问的本地地址')
+  return url
+}
+
 /** 启动生产模块的开发服务，可追加场景专用的中间件或模块替身。
  * @param {import('vite').InlineConfig} [options] 用例需要的 Vite 配置。
  * @returns {Promise<import('vite').ViteDevServer>} 当前用例专用的开发服务。

@@ -77,7 +77,7 @@ export function StorageDialog({ project, assets, blocked, onClose }: StorageProp
       onClose={onClose}
     >
       <ModalContent>
-        <ModalHeader>{selection ? selection.title + '？' : '空间管理'}</ModalHeader>
+        <ModalHeader>{selection ? `${selection.title}？` : '空间管理'}</ModalHeader>
         <ModalBody className="gap-4">
           {selection ? (
             <>
@@ -88,145 +88,143 @@ export function StorageDialog({ project, assets, blocked, onClose }: StorageProp
               </p>
             </>
           ) : (
-            <>
-              <section aria-label="空间分布">
-                <p className="mb-2 text-small text-default-600">
-                  项目占用{' '}
-                  <strong className="ml-1 text-xl tabular-nums text-foreground">
-                    {formatBytes(bytes.total)}
-                  </strong>
-                </p>
-                <div aria-hidden="true" className="flex h-6 overflow-hidden rounded-medium bg-default-100">
-                  {categories.map(([key, , color]) => (
-                    <span
-                      key={key}
-                      className={color}
-                      style={{ width: (bytes.total ? (100 * bytes[key]) / bytes.total : 0) + '%' }}
-                    />
-                  ))}
-                </div>
-                <ul className="mt-3 divide-y divide-divider">
-                  {categories.map(([key, name, color]) => {
-                    const percent = bytes.total ? (100 * bytes[key]) / bytes.total : 0
-                    const values = (
-                      <>
-                        <span className="flex min-w-0 items-center gap-2 text-left">
-                          <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + color} />
-                          {name}
-                        </span>
-                        <span className="text-right">{formatBytes(bytes[key])}</span>
-                        <span className="text-right text-default-600">
-                          {percent > 0 && percent < 0.1 ? '<0.1' : Number(percent.toFixed(1))}%
-                        </span>
-                      </>
-                    )
-                    if (key === 'originals')
-                      return (
-                        <li key={key}>
-                          <Button
-                            variant="light"
-                            disableRipple
-                            className={rowLayout + ' h-auto min-w-0 rounded-medium font-normal'}
-                            aria-label="原始素材"
-                            aria-expanded={expanded}
-                            aria-controls="storage-originals"
-                            onPress={() => setExpanded((value) => !value)}
-                          >
-                            {values}
-                            <ChevronDown
-                              size={16}
-                              aria-hidden="true"
-                              className={
-                                'justify-self-center transition-transform motion-reduce:transition-none' +
-                                (expanded ? ' rotate-180' : '')
-                              }
-                            />
-                          </Button>
-                          <div id="storage-originals" hidden={!expanded}>
-                            {expanded &&
-                              (originals.length ? (
-                                <ul
-                                  aria-label="原始素材明细"
-                                  className="mb-2 rounded-medium bg-default-100 px-2"
-                                >
-                                  {originals.map((asset) => (
-                                    <li
-                                      key={asset.id}
-                                      className="flex items-center gap-2 border-b border-divider py-2 last:border-0"
-                                    >
-                                      <div className="min-w-0 flex-1">
-                                        <p className="break-all text-small font-medium">{asset.name}</p>
-                                        <p className="text-tiny leading-relaxed text-default-600">
-                                          <time dateTime={new Date(asset.createdAt).toISOString()}>
-                                            加入于 {new Date(asset.createdAt).toLocaleString()}
-                                          </time>
-                                          {' · '}
-                                          {formatBytes(asset.size)}
-                                          {' · '}
-                                          {asset.kind === 'video' ? '视频' : '截图'}
-                                        </p>
-                                      </div>
-                                      <Button
-                                        isIconOnly
-                                        size="sm"
-                                        variant="light"
-                                        color="danger"
-                                        isDisabled={blocked}
-                                        aria-label={'删除原始素材 ' + asset.name}
-                                        onPress={() =>
-                                          setSelection({
-                                            target: { kind: 'original', assetId: asset.id },
-                                            title: '删除原始素材',
-                                            detail:
-                                              '删除「' +
-                                              asset.name +
-                                              '」的本地原件。保留识别证据和收集状态，重新关联原文件后可回看画面。',
-                                            bytes: asset.size,
-                                            revision: project.revision,
-                                          })
-                                        }
-                                      >
-                                        <Trash2 size={16} />
-                                      </Button>
-                                    </li>
-                                  ))}
-                                </ul>
-                              ) : (
-                                <p className="pb-3 pl-5 text-small text-default-600">没有已保存的原件</p>
-                              ))}
-                          </div>
-                        </li>
-                      )
+            <section aria-label="空间分布">
+              <p className="mb-2 text-small text-default-600">
+                项目占用{' '}
+                <strong className="ml-1 text-xl tabular-nums text-foreground">
+                  {formatBytes(bytes.total)}
+                </strong>
+              </p>
+              <div aria-hidden="true" className="flex h-6 overflow-hidden rounded-medium bg-default-100">
+                {categories.map(([key, , color]) => (
+                  <span
+                    key={key}
+                    className={color}
+                    style={{ width: `${bytes.total ? (100 * bytes[key]) / bytes.total : 0}%` }}
+                  />
+                ))}
+              </div>
+              <ul className="mt-3 divide-y divide-divider">
+                {categories.map(([key, name, color]) => {
+                  const percent = bytes.total ? (100 * bytes[key]) / bytes.total : 0
+                  const values = (
+                    <>
+                      <span className="flex min-w-0 items-center gap-2 text-left">
+                        <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${color}`} />
+                        {name}
+                      </span>
+                      <span className="text-right">{formatBytes(bytes[key])}</span>
+                      <span className="text-right text-default-600">
+                        {percent > 0 && percent < 0.1 ? '<0.1' : Number(percent.toFixed(1))}%
+                      </span>
+                    </>
+                  )
+                  if (key === 'originals')
                     return (
-                      <li key={key} className={rowLayout}>
-                        {values}
-                        {key !== 'metadata' && (
-                          <Button
-                            isIconOnly
-                            size="sm"
-                            variant="light"
-                            color="danger"
-                            aria-label={'删除' + name}
-                            isDisabled={blocked || !bytes[key]}
-                            onPress={() =>
-                              setSelection({
-                                target: { kind: key },
-                                title: '删除' + name,
-                                detail: deletionDetails[key],
-                                bytes: bytes[key],
-                                revision: project.revision,
-                              })
+                      <li key={key}>
+                        <Button
+                          variant="light"
+                          disableRipple
+                          className={`${rowLayout} h-auto min-w-0 rounded-medium font-normal`}
+                          aria-label="原始素材"
+                          aria-expanded={expanded}
+                          aria-controls="storage-originals"
+                          onPress={() => setExpanded((value) => !value)}
+                        >
+                          {values}
+                          <ChevronDown
+                            size={16}
+                            aria-hidden="true"
+                            className={
+                              'justify-self-center transition-transform motion-reduce:transition-none' +
+                              (expanded ? ' rotate-180' : '')
                             }
-                          >
-                            <Trash2 size={16} />
-                          </Button>
-                        )}
+                          />
+                        </Button>
+                        <div id="storage-originals" hidden={!expanded}>
+                          {expanded &&
+                            (originals.length ? (
+                              <ul
+                                aria-label="原始素材明细"
+                                className="mb-2 rounded-medium bg-default-100 px-2"
+                              >
+                                {originals.map((asset) => (
+                                  <li
+                                    key={asset.id}
+                                    className="flex items-center gap-2 border-b border-divider py-2 last:border-0"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <p className="break-all text-small font-medium">{asset.name}</p>
+                                      <p className="text-tiny leading-relaxed text-default-600">
+                                        <time dateTime={new Date(asset.createdAt).toISOString()}>
+                                          加入于 {new Date(asset.createdAt).toLocaleString()}
+                                        </time>
+                                        {' · '}
+                                        {formatBytes(asset.size)}
+                                        {' · '}
+                                        {asset.kind === 'video' ? '视频' : '截图'}
+                                      </p>
+                                    </div>
+                                    <Button
+                                      isIconOnly
+                                      size="sm"
+                                      variant="light"
+                                      color="danger"
+                                      isDisabled={blocked}
+                                      aria-label={`删除原始素材 ${asset.name}`}
+                                      onPress={() =>
+                                        setSelection({
+                                          target: { kind: 'original', assetId: asset.id },
+                                          title: '删除原始素材',
+                                          detail:
+                                            '删除「' +
+                                            asset.name +
+                                            '」的本地原件。保留识别证据和收集状态，重新关联原文件后可回看画面。',
+                                          bytes: asset.size,
+                                          revision: project.revision,
+                                        })
+                                      }
+                                    >
+                                      <Trash2 size={16} />
+                                    </Button>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="pb-3 pl-5 text-small text-default-600">没有已保存的原件</p>
+                            ))}
+                        </div>
                       </li>
                     )
-                  })}
-                </ul>
-              </section>
-            </>
+                  return (
+                    <li key={key} className={rowLayout}>
+                      {values}
+                      {key !== 'metadata' && (
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          variant="light"
+                          color="danger"
+                          aria-label={`删除${name}`}
+                          isDisabled={blocked || !bytes[key]}
+                          onPress={() =>
+                            setSelection({
+                              target: { kind: key },
+                              title: `删除${name}`,
+                              detail: deletionDetails[key],
+                              bytes: bytes[key],
+                              revision: project.revision,
+                            })
+                          }
+                        >
+                          <Trash2 size={16} />
+                        </Button>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
           )}
           {blocked && <p className="text-small text-default-600">请先结束识别并保存项目，再清理空间。</p>}
           {error && <Alert color="danger" role="alert" description={error} />}

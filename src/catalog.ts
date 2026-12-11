@@ -52,7 +52,7 @@ export async function loadCatalog(requestedSha?: string): Promise<Catalog> {
     let revision = 1
     if (!sha) {
       try {
-        const current = await fetch(import.meta.env.BASE_URL + 'catalog/current.json', { cache: 'no-cache' })
+        const current = await fetch(`${import.meta.env.BASE_URL}catalog/current.json`, { cache: 'no-cache' })
         if (!current.ok) throw new Error('无法读取图鉴版本')
         const version = await current.json()
         sha = version.sha
@@ -73,9 +73,9 @@ export async function loadCatalog(requestedSha?: string): Promise<Catalog> {
         'catalog/' +
         sha +
         '/catalog.json' +
-        (revision > 1 ? '?revision=' + revision : ''),
+        (revision > 1 ? `?revision=${revision}` : ''),
     )
-    if (!response.ok) throw new Error('无法取得图鉴版本 ' + sha)
+    if (!response.ok) throw new Error(`无法取得图鉴版本 ${sha}`)
     const catalog: Catalog = await response.json()
     if (
       catalog.sha !== sha ||

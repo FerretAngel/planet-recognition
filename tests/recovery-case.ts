@@ -1,7 +1,8 @@
 /** Chromium 中使用真实解码与 Worker 消息通道，注入丢包、过期回包、挂起及停止信号。 */
-import { assert } from 'vitest'
 
+import { assert } from 'vitest'
 import type { DecodedFrame } from '../src/video'
+import { localUrl } from './browser-fixtures.ts'
 
 /** 消息通道故障注入用到的调度请求字段。 */
 type WorkerRequest = { type: 'init'; taskId: string } | { type: 'frame'; taskId: string; frame: DecodedFrame }
@@ -58,7 +59,7 @@ export async function runCase(
     await page.route('**/recovery-case', (route) =>
       route.fulfill({ contentType: 'text/html', body: '<input type="file">' }),
     )
-    await page.goto(new URL('recovery-case', server.resolvedUrls!.local[0]).href)
+    await page.goto(new URL('recovery-case', localUrl(server)).href)
     await page.locator('input').setInputFiles(clip)
     return await page.evaluate(
       async ({ mode, stubSource }) => {
@@ -66,7 +67,8 @@ export async function runCase(
         const { openVideo } = await import('/src/video.ts')
         const { loadCatalog } = await import('/src/catalog.ts')
         const catalog = await loadCatalog()
-        const file = document.querySelector<HTMLInputElement>('input')!.files![0]
+        const file = document.querySelector<HTMLInputElement>('input')?.files?.[0]
+        if (!file) throw new Error('文件输入框缺少测试素材')
         const sampleVideo = await openVideo(file)
         const inputPrototype = Object.getPrototypeOf(sampleVideo.input)
         const trackPrototype = Object.getPrototypeOf(await sampleVideo.input.getPrimaryVideoTrack())
@@ -134,15 +136,17 @@ export async function runCase(
               } else {
                 const { index, timestampUs, frame } = message.frame
                 const canvas = new OffscreenCanvas(8, 8)
-                const ctx = canvas.getContext('2d')!
+                const ctx = canvas.getContext('2d')
+                if (!ctx) throw new Error('无法取得测试画布的 2D 上下文')
                 ctx.drawImage(frame, 0, 0, 8, 8)
                 const pixels = [...ctx.getImageData(0, 0, 8, 8).data].join(',')
                 attempts.push({ index, timestampUs, pixels, serial: this.serial })
                 if (index === 1 && mode === 'frame-stop') stopSoon()
                 if (index === 1 && mode === 'retry' && this.serial === 1) {
                   // 模拟已进入旧线程事件队列、在线程被替换后才投递的消息和错误。
-                  const stale = this.onmessage!.bind(this)
-                  const staleError = this.onerror!.bind(this)
+                  if (!this.onmessage || !this.onerror) throw new Error('旧线程缺少消息或错误处理函数')
+                  const stale = this.onmessage.bind(this)
+                  const staleError = this.onerror.bind(this)
                   window.deliverStale = () => {
                     late++
                     stale(
@@ -249,7 +253,7 @@ export function assertRecovery(
   status: string,
   count: number,
 ) {
-  assert.strictEqual(result.progress.status, status, scenario + ': ' + result.progress.error)
+  assert.strictEqual(result.progress.status, status, `${scenario}: ${result.progress.error}`)
   assert.strictEqual(result.progress.completed, count)
   assert.strictEqual(result.progress.workers, 0)
   assert.deepEqual(
@@ -264,7 +268,7 @@ export function assertRecovery(
   if (status === 'stopped')
     assert.ok(
       result.stopMs !== null && result.stopMs >= 0 && result.stopMs < 200,
-      '停止未及时中断：' + result.stopMs,
+      `停止未及时中断：${result.stopMs}`,
     )
   if (scenario === 'retry' || scenario === 'frame-timeout') {
     const two = result.attempts.filter((frame) => frame.index === 1)

@@ -2,7 +2,7 @@
 
 import { writeFile } from 'node:fs/promises'
 import { assert } from 'vitest'
-import { serve, test } from '../browser-fixtures.ts'
+import { localUrl, serve, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 test('固定帧中的文字、候选和图标颜色与人工标注一致', async ({ browser }) => {
@@ -15,7 +15,7 @@ test('固定帧中的文字、候选和图标颜色与人工标注一致', async
   })
   const page = await browser.newPage()
   page.on('pageerror', (error) => console.error(error.message))
-  await page.goto(server.resolvedUrls!.local[0])
+  await page.goto(localUrl(server))
   await page.evaluate(() => {
     const input = document.createElement('input')
     input.id = 'regression-video'
@@ -30,7 +30,9 @@ test('固定帧中的文字、候选和图标颜色与人工标注一致', async
     const { createOcrSessions } = await import('/src/runtime.ts')
     const { createFrameRecognizer } = await import('/src/recognition/index.ts')
     const sessions = await createOcrSessions(await loadModels(), false)
-    const video = await openVideo(document.querySelector<HTMLInputElement>('#regression-video')!.files![0])
+    const file = document.querySelector<HTMLInputElement>('#regression-video')?.files?.[0]
+    if (!file) throw new Error('文件输入框缺少测试素材')
+    const video = await openVideo(file)
     const result = []
     try {
       const recognize = await createFrameRecognizer(sessions, await loadCatalog())
@@ -95,7 +97,7 @@ test('固定帧中的文字、候选和图标颜色与人工标注一致', async
           line.icon?.status === 'colored' &&
           line.icon.reason === 'localized_chroma',
       ),
-      '浅色图标应保留颜色证据 ' + id,
+      `浅色图标应保留颜色证据 ${id}`,
     )
   }
   for (const [lines, name] of [
@@ -106,7 +108,7 @@ test('固定帧中的文字、候选和图标颜色与人工标注一致', async
   ] as const) {
     assert.ok(
       lines.some((line) => line.normalized === name && line.icon?.status === 'low_saturation'),
-      '灰色菜肴应保持未点亮 ' + name,
+      `灰色菜肴应保持未点亮 ${name}`,
     )
   }
   for (const [lines, id, expected] of [
@@ -114,10 +116,11 @@ test('固定帧中的文字、候选和图标颜色与人工标注一致', async
     [dish, 2010028, [112, 226, 188, 299]],
     [dish, 2010031, [278, 227, 354, 300]],
   ] as const) {
-    const region = lines.find((line) => line.candidateIds.includes(id))!.icon!.xyxy
+    const region = lines.find((line) => line.candidateIds.includes(id))?.icon?.xyxy
+    assert.ok(region, `缺少图标窗口 ${id}`)
     assert.ok(
       region.every((edge, i) => Math.abs(edge - expected[i]) <= 2),
-      '图标窗口漂移 ' + id,
+      `图标窗口漂移 ${id}`,
     )
   }
   for (const frame of frames) console.log('帧 %d，%d 行 OCR 证据', frame.index, frame.lines.length)

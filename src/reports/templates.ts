@@ -29,8 +29,8 @@ export const reportTemplates: ReportTemplate[] = Object.entries(files).map(([pat
  */
 function fillText(scope: Element, values: Record<string, string>, context: CanvasRenderingContext2D): void {
   for (const node of scope.querySelectorAll('text[data-field]')) {
-    const field = node.getAttribute('data-field')!
-    if (!Object.hasOwn(values, field)) continue
+    const field = node.getAttribute('data-field')
+    if (field === null || !Object.hasOwn(values, field)) continue
     let value = values[field]
     const limit = Number(node.getAttribute('data-max-width'))
     if (limit > 0) {
@@ -49,10 +49,10 @@ function fillText(scope: Element, values: Record<string, string>, context: Canva
       if (context.measureText(value).width > limit) {
         let visible = ''
         for (const char of value) {
-          if (context.measureText(visible + char + '…').width > limit) break
+          if (context.measureText(`${visible}${char}…`).width > limit) break
           visible += char
         }
-        value = visible + '…'
+        value = `${visible}…`
       }
     }
     node.textContent = value
@@ -73,10 +73,10 @@ function fillProgress(
   context: CanvasRenderingContext2D,
 ): void {
   const ratio = total ? collected / total : 0
-  const percent = (ratio * 100).toFixed(2) + '%'
+  const percent = `${(ratio * 100).toFixed(2)}%`
   const done = collected.toLocaleString()
   const all = total.toLocaleString()
-  fillText(scope, { counts: done + ' / ' + all, collected: done, total: all, percent }, context)
+  fillText(scope, { counts: `${done} / ${all}`, collected: done, total: all, percent }, context)
   for (const ring of scope.querySelectorAll('circle[data-ring]')) {
     const circumference = 2 * Math.PI * Number(ring.getAttribute('r'))
     ring.setAttribute('stroke-dasharray', `${ratio * circumference} ${circumference}`)
@@ -90,17 +90,18 @@ function fillProgress(
  */
 function layoutMetadataRow(row: Element): void {
   const doc = row.ownerDocument
-  const left = doc.getElementById(row.getAttribute('data-row-start')!)
-  const right = doc.getElementById(row.getAttribute('data-row-end')!)
-  const mark = doc.getElementById(row.getAttribute('data-square')!)
-  if (!left || !right || !mark) return
+  const left = doc.getElementById(row.getAttribute('data-row-start') ?? '')
+  const right = doc.getElementById(row.getAttribute('data-row-end') ?? '')
+  const mark = doc.getElementById(row.getAttribute('data-square') ?? '')
+  const band = row.parentElement
+  if (!left || !right || !mark || !band) return
 
   // 行的两端与上方画板对齐，卡间距和上边距都取自两个画板之间的实际空隙。
   const x = Number(left.getAttribute('x'))
   const rightX = Number(right.getAttribute('x'))
   const gap = rightX - (x + Number(left.getAttribute('width')))
   const width = rightX + Number(right.getAttribute('width')) - x
-  const height = Number(row.parentElement!.getAttribute('height')) - gap
+  const height = Number(band.getAttribute('height')) - gap
   row.setAttribute('x', String(x))
   row.setAttribute('y', String(gap))
   row.setAttribute('width', String(width))
@@ -131,8 +132,12 @@ function fillShareCode(code: Element, origin: string): void {
   const { modules } = QRCode.create(origin, { errorCorrectionLevel: 'Q' })
   const size = modules.size
   code.setAttribute('viewBox', `-4 -4 ${size + 8} ${size + 8}`)
-  code.querySelector('[data-eye-right]')!.setAttribute('x', String(size - 7))
-  code.querySelector('[data-eye-bottom]')!.setAttribute('y', String(size - 7))
+  const rightEye = code.querySelector('[data-eye-right]')
+  const bottomEye = code.querySelector('[data-eye-bottom]')
+  const dots = code.querySelector('[data-modules]')
+  if (!rightEye || !bottomEye || !dots) throw new Error('统计图模板缺少二维码定位标或点阵')
+  rightEye.setAttribute('x', String(size - 7))
+  bottomEye.setAttribute('y', String(size - 7))
 
   // 三个定位标由 SVG 单独绘制，其余深色模块按行连接成圆点或圆头短线。
   const runs: string[] = []
@@ -149,7 +154,7 @@ function fillShareCode(code: Element, origin: string): void {
       runs.push(`M${start + 0.5} ${row + 0.5}h${col - start - 1}`)
     }
   }
-  code.querySelector('[data-modules]')!.setAttribute('d', runs.join(''))
+  dots.setAttribute('d', runs.join(''))
 }
 
 /** 按模板中的行和字段填充资料，折叠空行后将 SVG 整体栅格化。
@@ -180,7 +185,7 @@ export async function renderReport(
     // 指定名称的槽位承载身份或来源资料，通用槽位仍按已有字段顺序填充。
     for (const slot of band.querySelectorAll('[data-meta]')) {
       const field = slot.getAttribute('data-meta')
-      const [label, value] = field ? [field, metadata.get(field)] : data.metadata[nextMeta++] ?? []
+      const [label, value] = field ? [field, metadata.get(field)] : (data.metadata[nextMeta++] ?? [])
       if (!value || !label) {
         slot.remove()
         continue
@@ -188,7 +193,7 @@ export async function renderReport(
       fillText(slot, { label, value }, context)
       slot
         .querySelector('[data-meta-icon]')
-        ?.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#meta-' + value)
+        ?.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', `#meta-${value}`)
     }
     if (
       (kind === 'metadata' && !band.querySelector('[data-meta], [data-site-qr], [data-site-logo]')) ||
@@ -210,7 +215,7 @@ export async function renderReport(
       fillProgress(slot, group.collected, group.total, context)
       slot
         .querySelector('[data-icon]')
-        ?.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#icon-' + group.key)
+        ?.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', `#icon-${group.key}`)
     }
   }
 

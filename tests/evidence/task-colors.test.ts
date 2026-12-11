@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { assert } from 'vitest'
 import type { FrameEvidence } from '../../src/recognition/types'
-import { serve, test } from '../browser-fixtures.ts'
+import { localUrl, serve, test } from '../browser-fixtures.ts'
 import { expectedPath, type RecordingExpectation, recordingPath } from '../recording.ts'
 import { type EvidenceManifest, recognitionVersions } from './task-versions.ts'
 
@@ -31,7 +31,7 @@ test('重放全部取色并与直接推理的参考帧比较', async ({ browser 
     (JSON.parse(readFileSync(referencePath, 'utf8')) as FrameEvidence[]).map((frame) => [frame.index, frame]),
   )
   for (const index of [84, 493, 697, 1496]) {
-    assert.ok(reference.has(index), '独立推理输出缺少回归帧 ' + index)
+    assert.ok(reference.has(index), `独立推理输出缺少回归帧 ${index}`)
   }
   for (const index of reference.keys()) {
     assert.ok(Number.isInteger(index) && index >= 0 && index < manifest.timestamps.length)
@@ -50,7 +50,7 @@ test('重放全部取色并与直接推理的参考帧比较', async ({ browser 
    * @returns {string} 原始或重放的帧证据路径。
    */
   function framePath(root: string, index: number) {
-    return resolve(root, 'frames', String(index).padStart(6, '0') + '.json')
+    return resolve(root, 'frames', `${String(index).padStart(6, '0')}.json`)
   }
 
   /** 剥离逐帧颜色字段，其他字段共同参与 SHA-256 核对。
@@ -66,14 +66,14 @@ test('重放全部取色并与直接推理的参考帧比较', async ({ browser 
   await page.route('**/color-replay', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<input type="file">' }),
   )
-  await page.goto(new URL('color-replay', server.resolvedUrls!.local[0]).href)
+  await page.goto(new URL('color-replay', localUrl(server)).href)
   await page.locator('input').setInputFiles(recordingPath)
   await page.exposeFunction('readOriginalBatch', (start: number, count: number) => {
     const frames = []
     for (let i = start; i < Math.min(start + count, manifest.timestamps.length); i++) {
       const frame: FrameEvidence = JSON.parse(readFileSync(framePath(source, i), 'utf8'))
       const ocr = withoutColor(frame)
-      inputHash.update(JSON.stringify(ocr) + '\n')
+      inputHash.update(`${JSON.stringify(ocr)}\n`)
       // 匹配逻辑为每行初始化 icon:null；旧识别结论不进入重新取色过程。
       frames.push({ ...ocr, lines: ocr.lines.map((line) => ({ ...line, icon: null })) })
     }
@@ -86,7 +86,7 @@ test('重放全部取色并与直接推理的参考帧比较', async ({ browser 
       const original: FrameEvidence = JSON.parse(readFileSync(framePath(source, written), 'utf8'))
       const ocr = withoutColor(frame)
       assert.deepEqual(ocr, withoutColor(original), '原文字、框或候选在重放中变化')
-      outputHash.update(JSON.stringify(ocr) + '\n')
+      outputHash.update(`${JSON.stringify(ocr)}\n`)
       if (reference.has(written)) assert.deepEqual(frame, reference.get(written), '与同帧真实推理结果不一致')
       const changed = frame.lines.some(
         (line, i) => JSON.stringify(line.icon) !== JSON.stringify(original.lines[i].icon),
@@ -102,7 +102,9 @@ test('重放全部取色并与直接推理的参考帧比较', async ({ browser 
   })
   const completed = await page.evaluate(async (timestamps) => {
     const { replayColors } = await import('/tests/evidence/replay-frame-colors.ts')
-    return replayColors(document.querySelector<HTMLInputElement>('input')!.files![0], timestamps)
+    const file = document.querySelector<HTMLInputElement>('input')?.files?.[0]
+    if (!file) throw new Error('文件输入框缺少测试素材')
+    return replayColors(file, timestamps)
   }, manifest.timestamps)
   assert.strictEqual(completed, manifest.timestamps.length)
   assert.strictEqual(written, completed)

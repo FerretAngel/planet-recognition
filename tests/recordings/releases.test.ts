@@ -16,8 +16,8 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
   assert(entry, '生产构建应包含入口模块')
   const base = new URL(entry[1], 'http://localhost').pathname.split('assets/')[0]
   const major = Number(pkg.version.split('.')[0]) + 1
-  const latest = major + '.1.0'
-  const middle = major + '.0.0'
+  const latest = `${major}.1.0`
+  const middle = `${major}.0.0`
   // 在临时目录构建跨两个版本的发布物，共用仓库中已准备的模型。
   await Promise.all(
     ['src', 'index.html', 'vite.config.ts', 'tsconfig.json'].map((path) =>
@@ -83,7 +83,7 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
   page.on('pageerror', (error) => console.error(error.message))
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   try {
-    await page.goto('http://127.0.0.1:' + (server.address() as AddressInfo).port + base)
+    await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}${base}`)
     await page.getByRole('heading', { name: '初始项目', exact: true }).waitFor()
     const cdp = await ctx.newCDPSession(page)
     const manifest = await cdp.send('Page.getAppManifest')
@@ -133,14 +133,9 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
     )
     corrupt = true
     await button('更新').click()
-    await page.getByText('正在更新至 v' + latest).waitFor()
+    await page.getByText(`正在更新至 v${latest}`).waitFor()
     await page.keyboard.press('Escape')
-    assert(
-      await page
-        .getByRole('dialog')
-        .getByText('正在更新至 v' + latest)
-        .isVisible(),
-    )
+    assert(await page.getByRole('dialog').getByText(`正在更新至 v${latest}`).isVisible())
     assert.equal(await button('稍后').count(), 0)
     assert(await page.locator('#root').evaluate((node) => node.hasAttribute('inert')))
     await page.getByText(/资源校验失败/).waitFor()
@@ -159,7 +154,7 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
     await button('更新').click()
     await page.getByRole('heading', { name: '我的项目', exact: true }).waitFor()
     await button('关于').click()
-    await page.getByText('v' + latest + ' · 离线识别已就绪').waitFor()
+    await page.getByText(`v${latest} · 离线识别已就绪`).waitFor()
     assert(!requests.some((p) => p.startsWith('models/')), '相同版本的模型应直接复用')
     await page.keyboard.press('Escape')
     await ctx.setOffline(true)
@@ -172,12 +167,12 @@ test('准备完整的新版本后才切换，并在断网时恢复同一个项�
     // 已从其他标签页切换版本的用户，在本页直接启动新版时也能读到错过的日志。
     await page.evaluate(
       ({ base, version }) => {
-        localStorage.setItem('planet:release:' + new URL(base, location.href).href + ':last', version)
+        localStorage.setItem(`planet:release:${new URL(base, location.href).href}:last`, version)
       },
       { base, version: old.version },
     )
     await page.reload()
-    await page.getByText('已更新至 v' + latest).waitFor()
+    await page.getByText(`已更新至 v${latest}`).waitFor()
     await page.getByText('中间版本日志').waitFor()
     await button('关闭').click()
     await page.reload()

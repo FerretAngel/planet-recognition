@@ -87,8 +87,14 @@ export async function loadModels(
         files.set(path, await fetchVerified(target.version, path, hash))
       }
     }
+    const detection = files.get('det/inference.onnx')
+    const recognition = files.get('rec/inference.onnx')
+    const detectionYaml = files.get('det/inference.yml')
+    const recognitionYaml = files.get('rec/inference.yml')
+    if (!detection || !recognition || !detectionYaml || !recognitionYaml)
+      throw new Error('模型清单缺少检测或识别所需的文件')
     const decoder = new TextDecoder()
-    const recognitionConfig = decoder.decode(files.get('rec/inference.yml')!)
+    const recognitionConfig = decoder.decode(recognitionYaml)
     const characters: unknown = parse(recognitionConfig).PostProcess.character_dict
     if (
       !Array.isArray(characters) ||
@@ -99,9 +105,9 @@ export async function loadModels(
     }
     const resources: ModelResources = {
       version: target.version,
-      detection: files.get('det/inference.onnx')!,
-      recognition: files.get('rec/inference.onnx')!,
-      detectionConfig: decoder.decode(files.get('det/inference.yml')!),
+      detection,
+      recognition,
+      detectionConfig: decoder.decode(detectionYaml),
       recognitionConfig,
       dictionary: ['', ...characters, ' '],
     }

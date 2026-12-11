@@ -137,7 +137,7 @@ export class RecognitionTask {
    * @returns {TaskProgress} 状态、时间、帧数与池大小。
    */
   get progress(): TaskProgress {
-    const recovering = this.slots.find((slot) => slot.retried && slot.current)
+    const recovering = this.slots.find((slot) => slot.retried && slot.current)?.current
     const displaySpeed = this.state === 'running' || this.state === 'finished' ? this.speed : undefined
     let remainingMs: number | undefined
     if (this.state === 'finished') remainingMs = 0
@@ -153,7 +153,7 @@ export class RecognitionTask {
       workers: this.slots.filter((slot) => slot.ready && slot.current).length,
       fps: displaySpeed,
       remainingMs,
-      recovery: recovering ? `正在更换线程重试第 ${recovering.current!.index + 1} 帧` : undefined,
+      recovery: recovering ? `正在更换线程重试第 ${recovering.index + 1} 帧` : undefined,
     }
   }
 
@@ -198,7 +198,7 @@ export class RecognitionTask {
       while (!this.exhausted && this.slots.length < target) this.openWorker()
       this.notify()
     } catch (error) {
-      this.fail('调整识别线程失败：' + String(error))
+      this.fail(`调整识别线程失败：${String(error)}`)
     }
   }
 
@@ -342,18 +342,23 @@ export class RecognitionTask {
    * @returns {void} 超时后替换一次线程，二次超时报告具体帧号。
    */
   private sendFrame(slot: Slot): void {
-    const current = slot.current!
+    const current = slot.current
+    if (!current) throw new Error('识别槽位缺少待分发的帧')
     const worker = slot.worker
-    const copy = current.frame.clone()
     if (worker) {
+      const copy = current.frame.clone()
       try {
         worker.postMessage({ type: 'frame', taskId: this.id, frame: { ...current, frame: copy } }, [copy])
       } finally {
         copy.close()
       }
     } else {
-      const provider = this.inlineEngine!.provider
-      this.inlinePending = this.inlineEngine!.recognize({ ...current, frame: copy })
+      const engine = this.inlineEngine
+      if (!engine) throw new Error('识别引擎尚未就绪')
+      const provider = engine.provider
+      const copy = current.frame.clone()
+      this.inlinePending = engine
+        .recognize({ ...current, frame: copy })
         .then((result) => {
           if (this.abort.signal.aborted) return
           if (provider !== this.inlineEngine?.provider) this.resetSpeed()

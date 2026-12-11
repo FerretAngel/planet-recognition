@@ -70,7 +70,7 @@ export async function readJournal(file: Blob): Promise<{ journal: Journal; versi
     throw new Error('无法读取手账 JSON 文件')
   }
   if (!record(raw) || typeof raw.version !== 'number') throw new Error('手账缺少格式版本')
-  if (raw.version !== 3 && raw.version !== 4) throw new Error('暂不支持 v' + raw.version + ' 手账')
+  if (raw.version !== 3 && raw.version !== 4) throw new Error(`暂不支持 v${raw.version} 手账`)
   const stars = raw.version === 3 ? {} : raw.creatureStars
   const valid =
     record(raw.collected) &&
@@ -158,8 +158,9 @@ export function makeJournal(original: Journal | undefined, catalog: Catalog, ids
   for (const item of catalog.items) {
     const [kind, id] = journalKey(item)
     if (ids.has(item.id)) {
-      if (!groups.has(kind)) groups.set(kind, new Set())
-      groups.get(kind)!.add(id)
+      const group = groups.get(kind)
+      if (group) group.add(id)
+      else groups.set(kind, new Set([id]))
     } else {
       groups.get(kind)?.delete(id)
       if (kind === 'flowers' || kind === 'crop-variants') groups.get('codex')?.delete(String(item.id))

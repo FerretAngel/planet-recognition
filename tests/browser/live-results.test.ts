@@ -5,7 +5,7 @@ import type { LoadedProject } from '../../src/projects/types'
 import type { FrameEvidence } from '../../src/recognition/types'
 import type { ProjectItemResult } from '../../src/tasks/results'
 import type { useRecognitionSession } from '../../src/ui/useRecognitionSession'
-import { serve, test } from '../browser-fixtures.ts'
+import { localUrl, serve, test } from '../browser-fixtures.ts'
 
 /** 该测试页面由虚拟模块挂载的 React 会话及模拟 Worker 的消息通道。 */
 declare const window: Window & {
@@ -31,7 +31,7 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
         name: 'project-live-check',
         enforce: 'pre',
         resolveId(id) {
-          if (id === entry) return '\0' + entry
+          if (id === entry) return `\0${entry}`
         },
         load(id) {
           if (id.endsWith('/src/tasks/scheduler.ts'))
@@ -65,7 +65,7 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
             }
             return store(action,step)
           }`
-          if (id !== '\0' + entry) return
+          if (id !== `\0${entry}`) return
           return `
           import { createElement } from 'react'
           import { createRoot } from 'react-dom/client'
@@ -111,7 +111,7 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
 `,
     })
   })
-  await page.goto(new URL('project-live-check', server.resolvedUrls!.local[0]).href)
+  await page.goto(new URL('project-live-check', localUrl(server)).href)
   await page.waitForFunction(() => !!window.view?.project)
   const ids = await page.evaluate(async () => {
     const { view } = window
@@ -119,7 +119,8 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
     const plant = view.catalog.items.find((item) => item.category === 'plants')
     if (!furniture || !plant) throw new Error('测试词库缺少家具或植物')
     const canvas = new OffscreenCanvas(16, 16)
-    const ctx = canvas.getContext('2d')!
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('无法取得测试画布的 2D 上下文')
     ctx.fillStyle = 'red'
     ctx.fillRect(0, 0, 16, 16)
     const blob = await canvas.convertToBlob()
@@ -175,12 +176,15 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
   )
   await page.waitForFunction(() => window.view.progress?.status === 'running')
   await page.evaluate(() => {
-    window.firstJob = window.view.activeId!
+    if (!window.view.activeId) throw new Error('第一个识别任务未启动')
+    window.firstJob = window.view.activeId
     window.pushFrame(window.frame(window.plant, 0.89))
   })
   await page.waitForFunction(() => window.view.results.has(window.plant.id))
   await page.evaluate(async () => {
-    window.firstEvidence = window.view.results.get(window.plant.id)!
+    const result = window.view.results.get(window.plant.id)
+    if (!result) throw new Error('第一个任务缺少植物识别证据')
+    window.firstEvidence = result
     await window.view.setCollected(window.plant.id, false)
     window.finish('finished')
   })
@@ -191,7 +195,8 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
       window.view.progress?.status === 'running',
   )
   await page.evaluate(() => {
-    window.secondJob = window.view.activeId!
+    if (!window.view.activeId) throw new Error('第二个识别任务未启动')
+    window.secondJob = window.view.activeId
     window.pushFrame(window.frame(window.plant, 0.98))
     window.finish('finished', true)
   })
@@ -202,7 +207,9 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
   const combined = await page.evaluate(async () => {
     const { view, plant, furniture } = window
     const old = window.firstEvidence.observations
-    const current = view.results.get(plant.id)!.observations
+    const result = view.results.get(plant.id)
+    if (!result) throw new Error('缺少合并后的植物识别结果')
+    const current = result.observations
     if (!(await view.retrySave(window.secondJob))) throw Error(window.view.error)
     const loaded = await window.readProject()
     return {
@@ -211,7 +218,7 @@ test('实时证据与持久化结果一致，人工决定优先', async ({ brows
       manual: loaded.overrides,
       recognizedFurniture: view.results.has(furniture.id),
       effective: view.isCollected(plant.id),
-      auto: view.results.get(plant.id)!.autoCollected,
+      auto: result.autoCollected,
       current: current.map((o) => o.assetId),
       scores: current.map((o) => o.line.confidence),
       old: old.length,

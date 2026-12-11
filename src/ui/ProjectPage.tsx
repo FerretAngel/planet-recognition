@@ -103,7 +103,7 @@ function AssetAction({
  */
 function duration(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000))
-  return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒'
+  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
 }
 
 /** 展示项目详情，素材运行期间仍可在图鉴网格中直接校对。
@@ -430,7 +430,7 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
                             <span>{formatBytes(asset.size)}</span>
                             <span>
                               已处理 {progress?.completed ?? asset.frameCount}
-                              {total != null && ' / ' + total} 帧
+                              {total != null && ` / ${total}`} 帧
                             </span>
                             {progress &&
                               total != null &&
@@ -440,7 +440,7 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
                                     ? '正在收尾…'
                                     : progress.remainingMs === undefined
                                       ? '正在估算剩余时间…'
-                                      : '预计剩余 ' + duration(Math.max(1000, progress.remainingMs))}
+                                      : `预计剩余 ${duration(Math.max(1000, progress.remainingMs))}`}
                                 </span>
                               )}
                           </div>
@@ -607,8 +607,8 @@ export function ProjectPage({ id, catalog, navigate, setBlock }: PageProps) {
           <ModalBody>
             <p className="break-words">
               {stopTarget?.name
-                ? '素材：' + stopTarget.name
-                : '将停止本项目的 ' + (stopTarget?.ids.length ?? 0) + ' 个任务。'}
+                ? `素材：${stopTarget.name}`
+                : `将停止本项目的 ${stopTarget?.ids.length ?? 0} 个任务。`}
             </p>
             <p>已返回的识别证据和收集结果会保留。</p>
           </ModalBody>

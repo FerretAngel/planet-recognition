@@ -10,14 +10,16 @@
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest">
     <title>星布谷地图鉴助手</title>
     <script>
-      /* 在 CSS 和模块加载前应用上次选择，旧浏览器也可显示启动提示。 */
-      ;(function () {
+      /** 在 CSS 和模块加载前应用上次选择，旧浏览器也可显示启动提示。
+       * @returns {void} 同步页面主题及浏览器主题色。
+       */
+      function applyBootTheme() {
         var mode = 'auto'
         var saved
         try {
           saved = localStorage.getItem('planet-theme')
           if (saved === 'dark' || saved === 'light') mode = saved
-        } catch (e) {}
+        } catch (_error) {}
         var dark =
           mode === 'dark' ||
           (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
@@ -26,7 +28,8 @@
         root.setAttribute('data-theme-mode', mode)
         root.style.colorScheme = root.className
         document.querySelector('meta[name="theme-color"]').content = dark ? '#18181b' : '#fafafa'
-      })()
+      }
+      applyBootTheme()
     </script>
     <style>
       .boot {

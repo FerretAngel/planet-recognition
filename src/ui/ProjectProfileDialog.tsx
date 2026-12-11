@@ -131,8 +131,8 @@ export function ProjectProfileDialog({ initial, busy, error, onSave, onClose }: 
                       variant="light"
                       type="button"
                       className="shrink-0 text-default-500"
-                      aria-label={'从剪贴板粘贴' + rule.label}
-                      title={'从剪贴板粘贴' + rule.label}
+                      aria-label={`从剪贴板粘贴${rule.label}`}
+                      title={`从剪贴板粘贴${rule.label}`}
                       onPress={() => readClipboard(field)}
                     >
                       <ClipboardPaste size={16} aria-hidden />

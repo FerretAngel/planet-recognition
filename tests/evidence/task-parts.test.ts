@@ -9,6 +9,7 @@ import type { ViteDevServer } from 'vite'
 import { createServer } from 'vite'
 import { assert, test } from 'vitest'
 import type { FrameEvidence } from '../../src/recognition/types'
+import { localUrl } from '../browser-fixtures.ts'
 import type { RecordingExpectation } from '../recording.ts'
 import { expectedPath, recordingPath } from '../recording.ts'
 import { type EvidenceManifest, recognitionVersions, type Segment } from './task-versions.ts'
@@ -42,7 +43,7 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
     return text
       .split('\n')
       .filter((line) => line && line[0] !== '#')
-      .map((line) => line.split(',').at(-1)!.trim())
+      .map((line) => line.slice(line.lastIndexOf(',') + 1).trim())
   }
 
   /** 原始帧证据在本地的唯一位置。
@@ -50,7 +51,7 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
    * @returns {string} JSON 文件路径。
    */
   function framePath(index: number) {
-    return resolve(frameDir, String(index).padStart(6, '0') + '.json')
+    return resolve(frameDir, `${String(index).padStart(6, '0')}.json`)
   }
 
   /** 使用产品解码器取原片每张显示帧的准确微秒时间戳，供项目回看。
@@ -69,11 +70,13 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
       await page.route('**/source-pts-test', (route) =>
         route.fulfill({ contentType: 'text/html', body: '<input id="source" type="file">' }),
       )
-      await page.goto(new URL('source-pts-test', server.resolvedUrls!.local[0]).href)
+      await page.goto(new URL('source-pts-test', localUrl(server)).href)
       await page.locator('#source').setInputFiles(recordingPath)
       return await page.evaluate(async () => {
         const { openVideo, readFrames } = await import('/src/video.ts')
-        const source = await openVideo(document.querySelector<HTMLInputElement>('#source')!.files![0])
+        const file = document.querySelector<HTMLInputElement>('#source')?.files?.[0]
+        if (!file) throw new Error('文件输入框缺少测试素材')
+        const source = await openVideo(file)
         const pts = []
         try {
           for await (const frame of readFrames(source)) {
@@ -173,7 +176,7 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
       await page.route('**/segment-test', (route) =>
         route.fulfill({ contentType: 'text/html', body: '<input id="segment-input" type="file">' }),
       )
-      await page.goto(new URL('segment-test', server.resolvedUrls!.local[0]).href)
+      await page.goto(new URL('segment-test', localUrl(server)).href)
       let part: Segment
       let anchoredTimestamp: number | undefined
       let seen: Set<number>
@@ -190,8 +193,8 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
         anchoredTimestamp ??= offset
         assert.ok(Math.abs(offset - anchoredTimestamp) <= 2, '分段证据时间戳和原始 PTS 不一致')
         const path = framePath(index)
-        writeFileSync(path + '.tmp', JSON.stringify({ ...frame, index, timestampUs }))
-        renameSync(path + '.tmp', path)
+        writeFileSync(`${path}.tmp`, JSON.stringify({ ...frame, index, timestampUs }))
+        renameSync(`${path}.tmp`, path)
         seen.add(frame.index)
         if (seen.size % 48 === 0) console.log('分段', part.filename, '已完成', seen.size, '/', part.count)
       })
@@ -212,7 +215,8 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
             const { RecognitionTask } = await import('/src/tasks/scheduler.ts')
             const { loadSettings } = await import('/src/tasks/settings.ts')
             const catalog = await loadCatalog()
-            const file = document.querySelector<HTMLInputElement>('#segment-input')!.files![0]
+            const file = document.querySelector<HTMLInputElement>('#segment-input')?.files?.[0]
+            if (!file) throw new Error('文件输入框缺少测试素材')
             const settings = {
               ...loadSettings(),
               workers: Math.min(navigator.hardwareConcurrency || 1, requestedWorkers),
@@ -266,7 +270,7 @@ test('按原片时间戳验证无损分段和识别证据', async () => {
     const { defaultThresholds } = await server.ssrLoadModule('/src/tasks/settings.ts')
     const sha = JSON.parse(readFileSync('public/catalog/current.json', 'utf8')).sha
     const catalog: import('../../src/catalog').Catalog = JSON.parse(
-      readFileSync('public/catalog/' + sha + '/catalog.json', 'utf8'),
+      readFileSync(`public/catalog/${sha}/catalog.json`, 'utf8'),
     )
     const frames = timestamps.flatMap((timestampUs, index) => {
       if (!final && !existsSync(framePath(index))) return []

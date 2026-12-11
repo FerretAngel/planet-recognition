@@ -147,7 +147,7 @@ export function exportLit(cards: Array<{ itemId: number; lit: boolean }>, catalo
       .map(({ id, name, category, subcategory }) => ({
         id,
         name,
-        category: labels.get(category)!,
+        category: labels.get(category) ?? category,
         subcategory,
       }))
       .sort((a, b) => a.id - b.id),

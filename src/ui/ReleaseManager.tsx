@@ -29,7 +29,7 @@ interface InstallPrompt extends Event {
   prompt(): Promise<void>
 }
 const context = createContext({ openAbout: () => {}, onReady: () => {} })
-const key = 'planet:release:' + base
+const key = `planet:release:${base}`
 const localPublication = { version: currentVersion, build: currentBuild, releases: history }
 
 /** 读取或写入此部署的提示记录，浏览器限制存储时仍能打开项目。
@@ -249,7 +249,7 @@ export function ReleaseManager({ children }: { children: ReactNode }) {
     } catch (error) {
       busy.current = false
       await background.resumeAfterUpdate().catch(() => {})
-      setMessage('更新未完成。' + (error instanceof Error ? error.message : String(error)))
+      setMessage(`更新未完成。${error instanceof Error ? error.message : String(error)}`)
       setScreen('offer')
     }
   }
@@ -290,17 +290,17 @@ export function ReleaseManager({ children }: { children: ReactNode }) {
             {screen === 'about'
               ? '关于图鉴助手'
               : screen === 'updated'
-                ? '已更新至 v' + currentVersion
+                ? `已更新至 v${currentVersion}`
                 : screen === 'busy'
-                  ? '正在更新至 v' + target.version
-                  : '有新版本 v' + target.version}
+                  ? `正在更新至 v${target.version}`
+                  : `有新版本 v${target.version}`}
           </ModalHeader>
           <ModalBody className="gap-5">
             {screen === 'about' ? (
               <>
                 <div className="flex items-center gap-3">
                   <img
-                    src={base + 'icons/icon-192.png'}
+                    src={`${base}icons/icon-192.png`}
                     width="52"
                     height="52"
                     alt=""

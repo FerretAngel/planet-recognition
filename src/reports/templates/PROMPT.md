@@ -14,13 +14,13 @@
 
 ## 数据如何进入 SVG
 
-| 内容 | 在模板中使用的绑定 |
-| --- | --- |
-| 名称、日期 | `<text data-field="projectName">`、`<text data-field="date">`。名称在文本节点上写明 `font-size`、`data-max-width` 和 `data-min-font-size`，给长名称留下缩小和省略的空间。 |
-| 玩家资料 | 在 `data-band` 内为每项放一个 `data-meta` 容器，字段键为 `UID`、`星空码`、`初始星系`、`初始花种`。界面文案写「初始星球」，绑定键仍为 `初始星系`。值用 `<text data-field="value">`。标签、图标和底板都放在各自容器内，空字段才会整项消失。 |
-| 星球与花种图标 | 用 `<use data-meta-icon="">`，在 `<defs>` 中内嵌 `meta-禾夏`、`meta-塔法` 和六种花的符号。可直接复用现有模板的 `meta-月季`、`meta-百合`、`meta-雏菊`、`meta-向日葵`、`meta-朱顶红`、`meta-帝王花`。 |
-| 总进度 | 在 `data-band="summary"` 中使用 `counts`（已收集 / 总数）、`percent`，或分开使用 `collected`、`total`。进度条用 `data-bar`，让它的局部 SVG 视口宽度等于满格宽度；进度环用带数值半径 `r` 的 `<circle data-ring="">`。 |
-| 分类收藏 | 在 `data-band="categories"` 中共放六个 `data-category` 槽位。渲染器按文档顺序填入目录的分类，名称用 `data-field="name"`，数量和比例沿用总进度字段。用 `<use data-icon="">` 匹配 `icon-creatures`、`icon-plants`、`icon-cooking`、`icon-furniture`、`icon-appearance`、`icon-materials`。 |
+| 内容           | 在模板中使用的绑定                                                                                                                                                                                                                                                                       |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 名称、日期     | `<text data-field="projectName">`、`<text data-field="date">`。名称在文本节点上写明 `font-size`、`data-max-width` 和 `data-min-font-size`，给长名称留下缩小和省略的空间。                                                                                                                |
+| 玩家资料       | 在 `data-band` 内为每项放一个 `data-meta` 容器，字段键为 `UID`、`星空码`、`初始星系`、`初始花种`。界面文案写「初始星球」，绑定键仍为 `初始星系`。值用 `<text data-field="value">`。标签、图标和底板都放在各自容器内，空字段才会整项消失。                                                |
+| 星球与花种图标 | 用 `<use data-meta-icon="">`，在 `<defs>` 中内嵌 `meta-禾夏`、`meta-塔法` 和六种花的符号。可直接复用现有模板的 `meta-月季`、`meta-百合`、`meta-雏菊`、`meta-向日葵`、`meta-朱顶红`、`meta-帝王花`。                                                                                      |
+| 总进度         | 在 `data-band="summary"` 中使用 `counts`（已收集 / 总数）、`percent`，或分开使用 `collected`、`total`。进度条用 `data-bar`，让它的局部 SVG 视口宽度等于满格宽度；进度环用带数值半径 `r` 的 `<circle data-ring="">`。                                                                     |
+| 分类收藏       | 在 `data-band="categories"` 中共放六个 `data-category` 槽位。渲染器按文档顺序填入目录的分类，名称用 `data-field="name"`，数量和比例沿用总进度字段。用 `<use data-icon="">` 匹配 `icon-creatures`、`icon-plants`、`icon-cooking`、`icon-furniture`、`icon-appearance`、`icon-materials`。 |
 
 图片与纹理通过内部 `<defs>`、`<use>` 或内嵌图像提供。使用 `xlink:href` 时保留根元素的 `xmlns:xlink` 声明。将需要跟随空行折叠而移动的区块按视觉顺序写成同级 `<svg data-band="…" y="…" height="…">`，为每个区块给出明确的数值尺寸。
 

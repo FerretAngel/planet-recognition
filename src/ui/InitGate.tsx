@@ -40,9 +40,9 @@ export function InitGate({ children }: GateProps) {
         if (active) setMessage(step)
       }, controller.signal)
       if (!active) return
-      const target = destination === '/' ? '/projects/' + (await homeProjectId(loaded.sha)) : destination
+      const target = destination === '/' ? `/projects/${await homeProjectId(loaded.sha)}` : destination
       if (active) {
-        history.replaceState({ planetIndex: position }, '', '#' + target)
+        history.replaceState({ planetIndex: position }, '', `#${target}`)
         setCatalog(loaded)
         onReady()
       }

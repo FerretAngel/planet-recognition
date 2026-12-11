@@ -318,7 +318,7 @@ async function pump() {
       const job = jobs[0]
       if (!job) continue
       // Web Lock 随标签页终止而释放，数据库凭证防止旧执行者的迟到回包覆盖恢复结果。
-      await navigator.locks.request('planet:asset:' + job.projectId + ':' + job.assetId, async () => {
+      await navigator.locks.request(`planet:asset:${job.projectId}:${job.assetId}`, async () => {
         const available = await executeData<QueuedJob[]>({ op: 'queue' })
         if (!available.some((next) => next.assetId === job.assetId && next.projectId === job.projectId))
           return
@@ -373,7 +373,7 @@ async function initialize(id: number) {
     import('../runtime'),
   ])
   const models = await loadModels(({ message, completed, total }) =>
-    send({ type: 'step', id, message: message + '（' + completed + '/' + total + '）' }),
+    send({ type: 'step', id, message: `${message}（${completed}/${total}）` }),
   )
   send({ type: 'step', id, message: '正在验证文字检测与识别模型' })
   try {
@@ -409,7 +409,7 @@ async function handle(data: Request & { id: number }) {
       case 'abandon': {
         // 整个调度线程两次无响应后，只允许结束原领取者的任务。
         await navigator.locks.request(
-          'planet:asset:' + data.projectId + ':' + data.assetId,
+          `planet:asset:${data.projectId}:${data.assetId}`,
           { ifAvailable: true },
           async (lock) => {
             if (!lock) return
@@ -490,7 +490,7 @@ async function handle(data: Request & { id: number }) {
         // 从其他标签页重新识别时，也须等待旧执行者提交最后一批证据再清空记录。
         result =
           action.op === 'reset'
-            ? await navigator.locks.request('planet:asset:' + action.id + ':' + action.assetId, () =>
+            ? await navigator.locks.request(`planet:asset:${action.id}:${action.assetId}`, () =>
                 executeData(action),
               )
             : await executeData(action, () => send({ type: 'step', id, message: name || '正在处理项目数据' }))

@@ -147,7 +147,7 @@ export function EvidenceDialog({ name, observations, assets, onDismiss }: Eviden
                 <span className="text-default-600">
                   {origin?.kind === 'image'
                     ? '截图'
-                    : '第 ' + shown.index + ' 帧 · ' + (shown.timestampUs / 1e6).toFixed(3) + ' 秒'}
+                    : `第 ${shown.index} 帧 · ${(shown.timestampUs / 1e6).toFixed(3)} 秒`}
                   {' · '}
                   {(shown.line.confidence * 100).toFixed(2)}%
                 </span>

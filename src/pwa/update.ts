@@ -6,7 +6,7 @@ declare const __BUILD_ID__: string
 export const currentBuild = __BUILD_ID__
 export const currentVersion = releases[0].version
 export const base = new URL(import.meta.env.BASE_URL, location.href).href
-const prefix = 'planet:pwa:' + base
+const prefix = `planet:pwa:${base}`
 const marker = new URL('.pwa/active', base).href
 export type Release = (typeof releases)[number]
 
@@ -87,10 +87,10 @@ export async function prepareRelease(
       if (navigator.serviceWorker.controller?.scriptURL === workerUrl) finish()
     })
   return navigator.locks.request(prefix, async () => {
-    const meta = await caches.open(prefix + ':meta')
+    const meta = await caches.open(`${prefix}:meta`)
     const stored = await meta.match(marker)
     const active = stored && (await stored.json())
-    const name = prefix + ':' + target.build
+    const name = `${prefix}:${target.build}`
     if (active?.build === target.build && (await caches.has(name))) return true
     if (initial && active && active.build !== target.build) return false
     const response = await fetch(new URL(`release-${target.build}.json`, base), {
@@ -122,7 +122,7 @@ export async function prepareRelease(
         const reused =
           active &&
           asset.path.startsWith('assets/') &&
-          (await caches.match(url, { cacheName: prefix + ':' + active.build }))
+          (await caches.match(url, { cacheName: `${prefix}:${active.build}` }))
         const res =
           reused ||
           (await fetch(url, {
@@ -130,12 +130,12 @@ export async function prepareRelease(
             headers: { 'X-Planet-Prepare': '1' },
             signal: AbortSignal.timeout(90000),
           }))
-        if (!res.ok) throw new Error('无法下载资源：' + asset.path)
+        if (!res.ok) throw new Error(`无法下载资源：${asset.path}`)
         const digest = await crypto.subtle.digest('SHA-256', await res.clone().arrayBuffer())
         if (
           Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('') !== asset.sha256
         )
-          throw new Error('资源校验失败：' + asset.path)
+          throw new Error(`资源校验失败：${asset.path}`)
         await cache.put(url, res)
       }
       report('正在检查离线识别模型')

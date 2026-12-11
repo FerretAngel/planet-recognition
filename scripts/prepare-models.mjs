@@ -47,7 +47,7 @@ export async function prepareModels(manifest, modelsDir, archiveDir) {
       if (archiveDir) {
         archive = await readFile(join(archiveDir, model.archive))
       } else {
-        const response = await fetch(manifest.source + '/' + model.archive, {
+        const response = await fetch(`${manifest.source}/${model.archive}`, {
           signal: AbortSignal.timeout(120_000),
         })
         if (!response.ok) throw new Error(`下载 ${model.archive} 失败 (HTTP ${response.status})`)
@@ -59,7 +59,7 @@ export async function prepareModels(manifest, modelsDir, archiveDir) {
 
       const archivePath = join(staging, model.archive)
       await writeFile(archivePath, archive)
-      const members = new Set(files.map(([name]) => basename(model.archive, '.tar') + '/' + name))
+      const members = new Set(files.map(([name]) => `${basename(model.archive, '.tar')}/${name}`))
       await extract({
         file: archivePath,
         cwd: staging,

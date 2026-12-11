@@ -1,6 +1,6 @@
 /** 用三帧合成视频独立验证每一种超时、停止、重试和可见性场景。 */
 import { assert } from 'vitest'
-import { serve, test } from '../browser-fixtures.ts'
+import { localUrl, serve, test } from '../browser-fixtures.ts'
 import { assertRecovery, runCase } from '../recovery-case.ts'
 
 const scenarios = {
@@ -33,7 +33,7 @@ test('页面隐藏和前台宽限期间暂停计时，回收迟到的资源', as
   const server = await serve()
   const page = await browser.newPage()
   await page.route('**/visibility-test', (route) => route.fulfill({ contentType: 'text/html', body: '' }))
-  await page.goto(new URL('visibility-test', server.resolvedUrls!.local[0]).href)
+  await page.goto(new URL('visibility-test', localUrl(server)).href)
   const visibility = await page.evaluate(async () => {
     const { foregroundTimeout, waitForForeground } = await import('/src/tasks/watchdog.ts')
     const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))

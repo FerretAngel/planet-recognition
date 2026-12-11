@@ -51,7 +51,7 @@ const ItemCard = memo(function ItemCard({
   const wikiUrl =
     'https://wiki.biligame.com/xbgd/' +
     encodeURIComponent(section?.[0] ?? item.name) +
-    (section ? '#:~:text=' + encodeURIComponent(section[1]) : '')
+    (section ? `#:~:text=${encodeURIComponent(section[1])}` : '')
   return (
     <article
       aria-label={item.name}
@@ -66,7 +66,7 @@ const ItemCard = memo(function ItemCard({
           loading="lazy"
           decoding="async"
           alt=""
-          className={'aspect-square w-full max-w-24 object-contain p-1' + (collected ? '' : ' grayscale')}
+          className={`aspect-square w-full max-w-24 object-contain p-1${collected ? '' : ' grayscale'}`}
         />
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -80,14 +80,14 @@ const ItemCard = memo(function ItemCard({
               href={wikiUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={item.name + '的 BWIKI 词条（新标签页）'}
+              aria-label={`${item.name}的 BWIKI 词条（新标签页）`}
             >
               BWIKI <ArrowUpRight size={12} aria-hidden />
             </a>
           </div>
           <p className="text-xs leading-relaxed text-default-600 sm:text-small">
             {category}
-            {item.subcategory && item.subcategory !== category ? ' · ' + item.subcategory : ''}
+            {item.subcategory && item.subcategory !== category ? ` · ${item.subcategory}` : ''}
           </p>
           {confidence != null && (
             <p className="text-xs leading-relaxed tabular-nums text-default-600 sm:text-small">
@@ -203,7 +203,7 @@ function useCatalogWindow(
       const line = lines[index]
       return Array.isArray(line)
         ? line.map((item) => item.id).join(',')
-        : line.category + ':' + (line.subcategory ?? '')
+        : `${line.category}:${line.subcategory ?? ''}`
     },
     [lines],
   )

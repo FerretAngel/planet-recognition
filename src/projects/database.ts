@@ -368,7 +368,7 @@ async function mutate(
       return await finish(tx, project)
     }
     if (action.op === 'collect') {
-      if (typeof action.collected !== 'boolean' || !catalog!.items.some((item) => item.id === action.itemId))
+      if (typeof action.collected !== 'boolean' || !catalog?.items.some((item) => item.id === action.itemId))
         throw new Error('图鉴不属于本项目')
       project.overrides[String(action.itemId)] = action.collected
       return await finish(tx, project)
@@ -426,6 +426,7 @@ async function mutate(
       return await finish(tx, project)
     }
     if (action.op === 'add') {
+      if (!digest) throw new Error('缺少原始素材校验值')
       const asset: ProjectAsset = {
         ...action.meta,
         id: crypto.randomUUID(),
@@ -433,7 +434,7 @@ async function mutate(
         name: action.file.name,
         type: action.file.type,
         size: action.file.size,
-        sha256: digest!,
+        sha256: digest,
         createdAt: Date.now(),
         status: 'ready',
         frameCount: 0,
@@ -506,7 +507,8 @@ async function mutate(
         asset.status !== action.status
       )
         throw new Error('素材已经结束，请重新打开项目')
-      const ids = new Set(catalog!.items.map((item) => item.id))
+      if (!catalog) throw new Error('缺少项目图鉴')
+      const ids = new Set(catalog.items.map((item) => item.id))
       validateFrames(action.frames, ids, asset)
       const fresh: FrameEvidence[] = []
       // 仅首次出现的源帧增加计数；重复提交不会重复占用或生成两份证据。
@@ -520,7 +522,7 @@ async function mutate(
         fresh.push(frame)
       }
       await Promise.all(writes)
-      record.automaticIds = [...new Set([...record.automaticIds, ...automaticIds(fresh, catalog!, asset)])]
+      record.automaticIds = [...new Set([...record.automaticIds, ...automaticIds(fresh, catalog, asset)])]
       asset.elapsedMs = Math.max(action.elapsedMs, asset.elapsedMs)
       asset.frameCount += fresh.length
       if (!record.interrupted) asset.status = action.status

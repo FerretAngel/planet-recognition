@@ -130,8 +130,8 @@ async function readText(cv: Cv, sessions: OcrSessions, source: Mat, boxes: Box[]
     const resized = scope.keep(new cv.Mat())
     for (let start = 0; start < crops.length; start += 8) {
       const batch = crops.slice(start, start + 8)
-      const base = Math.min(3200, Math.max(320, Math.floor(48 * batch[batch.length - 1].ratio)))
-      const width = widths.find((w) => w >= base)!
+      const targetWidth = Math.floor(48 * batch[batch.length - 1].ratio)
+      const width = widths.find((w) => w >= targetWidth) ?? widths[widths.length - 1]
       const area = width * 48
       // 固定批维并保留归一化后的零填充。
       const values = new Float32Array(8 * 3 * area)

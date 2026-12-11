@@ -60,8 +60,8 @@ export function validateCatalog(catalog: Catalog): Set<number> {
       !item.name ||
       typeof item.subcategory !== 'string' ||
       typeof item.icon !== 'string' ||
-      !item.icon.startsWith('catalog/' + catalog.sha + '/icons/') ||
-      !/^[\w-]+\.(png|webp|jpe?g|avif)$/i.test(item.icon.slice(('catalog/' + catalog.sha + '/icons/').length))
+      !item.icon.startsWith(`catalog/${catalog.sha}/icons/`) ||
+      !/^[\w-]+\.(png|webp|jpe?g|avif)$/i.test(item.icon.slice(`catalog/${catalog.sha}/icons/`.length))
     ) {
       throw new Error('图鉴条目或图标无效')
     }

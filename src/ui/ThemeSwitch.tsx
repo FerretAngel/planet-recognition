@@ -31,7 +31,7 @@ export function ThemeSwitch() {
   const focusTab = useRef(false)
   const focusTrigger = useRef(false)
   const { Icon, label } = dark ? modes.dark : modes.light
-  const buttonLabel = '外观模式，当前' + label + (mode === 'auto' ? '，跟随系统' : '')
+  const buttonLabel = `外观模式，当前${label}${mode === 'auto' ? '，跟随系统' : ''}`
 
   useEffect(() => {
     const preference = window.matchMedia('(prefers-color-scheme: dark)')

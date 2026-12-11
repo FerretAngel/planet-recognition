@@ -55,8 +55,8 @@ export function BackgroundTasks() {
   const delta = selected - limit
   // 将颜色边界放在两个可选整数之间，最高一档也有可见的红色区域。
   const trackStyle = {
-    '--orange-start': Math.max(0, ((orange - 1.5) / Math.max(1, maximum - 1)) * 100) + '%',
-    '--red-start': Math.max(0, ((red - 1.5) / Math.max(1, maximum - 1)) * 100) + '%',
+    '--orange-start': `${Math.max(0, ((orange - 1.5) / Math.max(1, maximum - 1)) * 100)}%`,
+    '--red-start': `${Math.max(0, ((red - 1.5) / Math.max(1, maximum - 1)) * 100)}%`,
   } as CSSProperties
 
   /** 结束一次调整，返回仍在运行的任务面板。
@@ -151,7 +151,7 @@ export function BackgroundTasks() {
                       <div className="min-w-0 flex-1">
                         <p className="text-small font-medium">
                           {name}
-                          {worker.id > 0 && ' ' + worker.id}
+                          {worker.id > 0 && ` ${worker.id}`}
                         </p>
                         <p className="truncate text-tiny text-default-600" title={worker.project}>
                           {worker.project || '本机工作区'}

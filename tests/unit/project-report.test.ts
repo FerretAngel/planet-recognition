@@ -7,7 +7,7 @@ import { buildReport } from '../../src/reports/collection'
 test('只接受目标字段的完整标识并保留前导零', () => {
   expect(pastedIdentifier('uid', ' UID：012345678\n')).toBe('012345678')
   for (const code of ['AB2H7X9Q', 'ABCDEFGH', '00000000']) {
-    expect(pastedIdentifier('starCode', '星空码：' + code)).toBe(code)
+    expect(pastedIdentifier('starCode', `星空码：${code}`)).toBe(code)
     expect(pastedIdentifier('uid', code)).toBeUndefined()
   }
   for (const invalid of ['', '123456789', 'AB-CD123', 'abcde123', '分享 AB123456', 'CN-AbcdEFGH12345678']) {

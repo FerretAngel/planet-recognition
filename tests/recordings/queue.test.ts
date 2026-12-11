@@ -3,7 +3,7 @@
 import { copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assert } from 'vitest'
-import { previewSite, test } from '../browser-fixtures.ts'
+import { localUrl, previewSite, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 declare const window: Window & Pick<typeof globalThis, 'Worker'> & { seenFrames: Record<string, number[]> }
@@ -30,7 +30,7 @@ test('暂停和停止只影响选中素材，刷新后保留检查点', async ({
       }
     }
   })
-  await page.goto(server.resolvedUrls!.local[0])
+  await page.goto(localUrl(server))
   const input = page.getByLabel('选择视频或截图')
   const list = page.getByRole('list', { name: '项目素材' })
   const row = (name: string) => list.getByRole('listitem').filter({ hasText: name })
@@ -55,10 +55,10 @@ test('暂停和停止只影响选中素材，刷新后保留检查点', async ({
   await a.getByText('已暂停').waitFor()
   await b.getByText('识别中', { exact: true }).waitFor()
   await c.getByText('准备就绪').waitFor()
-  const checkpoint = await a.getByText(/已处理 [1-9]\d*/).innerText()
+  const checkpoint = await a.getByText(/已处理 [1-9]\d*/).textContent()
   await a.getByRole('button', { name: '继续' }).click()
   await a.getByText('排队中').waitFor()
-  assert.strictEqual(await a.getByText(/已处理/).innerText(), checkpoint)
+  assert.strictEqual(await a.getByText(/已处理/).textContent(), checkpoint)
 
   // 单条停止必须确认，取消后队列和当前执行者都保持原状态。
   await a.getByRole('button', { name: '停止识别' }).click()
@@ -70,7 +70,9 @@ test('暂停和停止只影响选中素材，刷新后保留检查点', async ({
   // B 让出线程后，A 从此前的检查点继续。已返回的帧不会再次推理。
   await b.getByRole('button', { name: '暂停识别' }).click()
   await a.getByText('识别中', { exact: true }).waitFor()
-  const earlier = Number(checkpoint.match(/已处理 (\d+)/)![1])
+  const match = checkpoint?.match(/已处理 (\d+)/)
+  assert.ok(match, '暂停检查点缺少已处理帧数')
+  const earlier = Number(match[1])
   await page.waitForFunction((count) => {
     const row = [...document.querySelectorAll('[aria-label="项目素材"] li')].find((li) =>
       li.textContent.includes('A.mp4'),
@@ -83,7 +85,7 @@ test('暂停和停止只影响选中素材，刷新后保留检查点', async ({
   await b.getByText('已暂停').waitFor()
   await c.getByText('准备就绪').waitFor()
 
-  const lastCheckpoint = await a.getByText(/已处理/).innerText()
+  const lastCheckpoint = await a.getByText(/已处理/).textContent()
   assert(
     await page.evaluate(() =>
       Object.values(window.seenFrames).every((indices) => indices.length === new Set(indices).size),
@@ -107,7 +109,7 @@ test('暂停和停止只影响选中素材，刷新后保留检查点', async ({
   await page.reload()
   await b.getByText('已停止').waitFor()
   assert.strictEqual(await list.getByText('已停止').count(), 3)
-  assert.strictEqual(await a.getByText(/已处理/).innerText(), lastCheckpoint)
+  assert.strictEqual(await a.getByText(/已处理/).textContent(), lastCheckpoint)
   assert(await button('全部开始').isDisabled())
   console.log('通过：手动入队、暂停交接、断点排到队尾、单条及批量控制、停止确认和刷新后的状态。')
 })

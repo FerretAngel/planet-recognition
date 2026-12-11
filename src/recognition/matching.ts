@@ -35,7 +35,8 @@ function distance(left: string[], right: string[]): number {
 function decimalText(value: string): string {
   return value.replace(/\p{Decimal_Number}/gu, (digit) => {
     if (digit >= '0' && digit <= '9') return digit
-    const code = digit.codePointAt(0)!
+    const code = digit.codePointAt(0)
+    if (code === undefined) return digit
     let first = code
     while (first > 0 && /\p{Decimal_Number}/u.test(String.fromCodePoint(first - 1))) first--
     return String((code - first) % 10)
@@ -55,7 +56,7 @@ export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvide
     names.set(key, entries)
   }
   for (const ids of names.values()) ids.sort((a, b) => a - b)
-  const dictionary = [...names.keys()].map((key) => ({ key, letters: [...key] }))
+  const dictionary = [...names].map(([key, ids]) => ({ ids, letters: [...key] }))
   const controls = new Set([
     '万象收藏',
     '当前收藏值',
@@ -108,7 +109,7 @@ export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvide
         if (score > best) continue
         if (score < best) row.candidateIds = []
         best = score
-        row.candidateIds.push(...names.get(entry.key)!)
+        row.candidateIds.push(...entry.ids)
         row.match = 'approximate'
         row.distance = score
       }
@@ -136,7 +137,7 @@ export function createMatcher(catalog: Catalog): (lines: OcrLine[]) => LineEvide
         if (progress) return +progress[1] <= +progress[2] && +progress[2] > 0
         if (!/^\d+$/u.test(text) || gap > 0.55 * h || ch > 0.9 * h) return false
         return catalog.groupTotals[row.normalized].some((total) => {
-          const suffix = '7' + total
+          const suffix = `7${total}`
           return (
             text.length > suffix.length &&
             text.endsWith(suffix) &&

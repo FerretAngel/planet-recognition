@@ -140,7 +140,12 @@ export function CollectionReportDialog({ data, onClose }: ReportProps) {
                 onPointerLeave={resetPreviewTilt}
                 onPointerCancel={resetPreviewTilt}
               >
-                <img className="rounded-medium" src={preview.url} alt={data.name + '的图鉴统计图片预览'} draggable={false} />
+                <img
+                  className="rounded-medium"
+                  src={preview.url}
+                  alt={`${data.name}的图鉴统计图片预览`}
+                  draggable={false}
+                />
               </div>
             ) : (
               <p role="status" className="text-small">
@@ -174,7 +179,7 @@ export function CollectionReportDialog({ data, onClose }: ReportProps) {
             startContent={<Download size={15} />}
             isDisabled={!current}
             href={current?.url}
-            download={data.name + '-' + template.name + '.png'}
+            download={`${data.name}-${template.name}.png`}
           >
             下载 PNG
           </Button>

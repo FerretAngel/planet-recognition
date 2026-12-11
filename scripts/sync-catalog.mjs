@@ -34,7 +34,7 @@ function git(...args) {
  * @returns {object} 数据表内容。
  */
 function data(name) {
-  return JSON.parse(read('public/data/' + name + '.json'))
+  return JSON.parse(read(`public/data/${name}.json`))
 }
 
 /** 校验图片字节与 Git 对象一致。
@@ -42,10 +42,7 @@ function data(name) {
  * @returns {string} Git blob 对象摘要。
  */
 function blobHash(bytes) {
-  return createHash('sha1')
-    .update('blob ' + bytes.length + '\0')
-    .update(bytes)
-    .digest('hex')
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
 }
 
 try {
@@ -119,10 +116,10 @@ try {
       const topic = detail.get(row.id)
       const icon = [row.icon, topic?.icon, materials[row.id]?.icon, topic?.iconBig]
         .filter(Boolean)
-        .map((path) => '/assets/' + path.replace(/^\/?(?:assets\/)?/, ''))
-        .map((path) => 'public' + (images[path] || path))
+        .map((path) => `/assets/${path.replace(/^\/?(?:assets\/)?/, '')}`)
+        .map((path) => `public${images[path] || path}`)
         .find((path) => tree.has(path))
-      if (!icon) throw new Error('Wiki 缺少图标：' + row.id + ' ' + row.name)
+      if (!icon) throw new Error(`Wiki 缺少图标：${row.id} ${row.name}`)
       const filename = row.id + extname(icon)
       sources.set(filename, icon)
       const subcategory =
@@ -137,7 +134,7 @@ try {
         category: row.category,
         journalKey,
         subcategory: subcategory || labels.get(row.category),
-        icon: 'catalog/' + sha + '/icons/' + filename,
+        icon: `catalog/${sha}/icons/${filename}`,
       }
     })
   const version = join(destination, sha)
@@ -155,7 +152,7 @@ try {
       if (existsSync(local)) bytes = readFileSync(local)
       else if (existsSync(output)) bytes = readFileSync(output)
       if (!bytes || blobHash(bytes) !== tree.get(path)) {
-        const url = 'https://raw.githubusercontent.com/jesongit/planet_wiki/' + sha + '/' + path
+        const url = `https://raw.githubusercontent.com/jesongit/planet_wiki/${sha}/${path}`
         const result = await download(
           'curl',
           ['-fsSL', '--retry', '5', '--retry-all-errors', '--max-time', '45', url],
@@ -163,7 +160,7 @@ try {
         )
         bytes = result.stdout
       }
-      if (blobHash(bytes) !== tree.get(path)) throw new Error('图标与 Wiki 提交不一致：' + path)
+      if (blobHash(bytes) !== tree.get(path)) throw new Error(`图标与 Wiki 提交不一致：${path}`)
       writeFileSync(output, bytes)
     }
   }
@@ -173,8 +170,8 @@ try {
     JSON.stringify({ sha, revision, dataVersion, categories, items, groupTotals }),
   )
   const pointer = join(destination, 'current.json')
-  writeFileSync(pointer + '.tmp', JSON.stringify({ sha, revision }) + '\n')
-  renameSync(pointer + '.tmp', pointer)
+  writeFileSync(`${pointer}.tmp`, `${JSON.stringify({ sha, revision })}\n`)
+  renameSync(`${pointer}.tmp`, pointer)
   console.log('图鉴版本 %s，%d 个条目及图标', sha, items.length)
 } finally {
   rmSync(temporary, { recursive: true, force: true })

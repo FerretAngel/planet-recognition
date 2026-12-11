@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { assert } from 'vitest'
-import { previewSite, test } from '../browser-fixtures.ts'
+import { localUrl, previewSite, test } from '../browser-fixtures.ts'
 import { recordingPath } from '../recording.ts'
 
 /** 该验收页面用于释放模拟故障的控制标志。 */
@@ -62,7 +62,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     '1',
     shot,
   ])
-  const server = await previewSite(process.env.SITE_BASE)
+  const url = localUrl(await previewSite(process.env.SITE_BASE))
   const page = await browser.newPage({
     colorScheme: 'light',
     viewport: { width: 390, height: 844 },
@@ -105,7 +105,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
         }
       }
     })
-    await page.goto(server.resolvedUrls!.local[0])
+    await page.goto(url)
     await page.getByRole('heading', { name: '初始项目', exact: true }).waitFor({ timeout: 65000 })
     await checkSourceLink(page)
     await button('我的项目').click()
@@ -162,7 +162,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     await button('新建项目').click()
     await button('编辑项目资料').waitFor()
     const originalUrl = page.url()
-    assert.strictEqual(new URL(originalUrl).pathname, new URL(server.resolvedUrls!.local[0]).pathname)
+    assert.strictEqual(new URL(originalUrl).pathname, new URL(url).pathname)
     assert.match(new URL(originalUrl).hash, /^#\/projects\/[^/]+$/)
     await page.goBack()
     await button('新建项目').waitFor()
@@ -185,7 +185,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     await page.getByRole('heading', { name: '海岛收集', exact: true }).waitFor()
 
     const tab = (name: string) => page.getByRole('tab', { name, exact: true })
-    const card = (id: number) => page.locator('article[data-item-id="' + id + '"]')
+    const card = (id: number) => page.locator(`article[data-item-id="${id}"]`)
     const search = page.getByLabel('搜索图鉴名称')
     // 小类选择与搜索、状态分别生效，空结果也可直接切换小类。
     await categories.getByRole('tab', { name: '生物', exact: true }).click()
@@ -256,7 +256,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
       assert(await persistentCanvas.evaluate((node) => node.isConnected))
       await evidence.locator('canvas').waitFor()
       assert.strictEqual(await evidence.locator('figure').count(), 1)
-      sourceNames.add(await evidence.locator('figcaption strong').innerText())
+      sourceNames.add(await evidence.locator('figcaption strong').textContent())
       if (await nextResult.isDisabled()) break
       await nextResult.click()
     }
@@ -294,7 +294,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
       await page.setViewportSize({ width, height: 900 })
       assert(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-        '项目页横向溢出：' + width,
+        `项目页横向溢出：${width}`,
       )
     }
 
@@ -303,10 +303,10 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     await unavailable.addInitScript(() => {
       Object.defineProperty(window, 'VideoDecoder', { value: undefined })
     })
-    await unavailable.goto(server.resolvedUrls!.local[0])
-    const reason = await unavailable.getByRole('alert').innerText()
-    assert.match(reason, /逐帧视频解码/)
-    assert.match(reason, /Chromium 或 Safari/)
+    await unavailable.goto(url)
+    const reason = await unavailable.getByRole('alert').textContent()
+    assert.match(reason ?? '', /逐帧视频解码/)
+    assert.match(reason ?? '', /Chromium 或 Safari/)
     await unavailable.close()
     const touch = await browser.newPage({
       hasTouch: true,
@@ -316,7 +316,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     await touch.addInitScript(() => {
       Object.defineProperty(window, 'VideoDecoder', { value: undefined })
     })
-    await touch.goto(server.resolvedUrls!.local[0])
+    await touch.goto(url)
     await touch.getByRole('button', { name: /外观模式/ }).tap()
     await touch.getByRole('tab', { name: '深色', exact: true }).tap()
     await touch.getByRole('heading', { name: '当前环境缺少识别能力' }).tap()
@@ -326,7 +326,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
     await touch.close()
     const plain = await browser.newPage({ javaScriptEnabled: false })
     await plain.route('**/*.css', (route) => route.abort())
-    await plain.goto(server.resolvedUrls!.local[0])
+    await plain.goto(url)
     assert(await plain.getByText(/请在浏览器设置中启用 JavaScript/).isVisible())
     assert(await plain.getByRole('link', { name: '重新加载' }).isVisible())
     await checkSourceLink(plain)
@@ -346,11 +346,11 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
         times: 1,
       },
     )
-    await updated.goto(server.resolvedUrls!.local[0] + '#/projects')
+    await updated.goto(`${url}#/projects`)
     await updated.getByText('测试更新').waitFor()
     await updated.getByRole('button', { name: '稍后' }).click()
     await updated.getByRole('heading', { name: '我的项目' }).waitFor({ timeout: 65000 })
-    assert.strictEqual(updated.url(), server.resolvedUrls!.local[0] + '#/projects')
+    assert.strictEqual(updated.url(), `${url}#/projects`)
     await updated.close()
     // 丢弃指定请求编号的响应并触发该请求自己的超时。其他数据操作使用真实时钟与 Worker。
     const stalled = await browser.newPage()
@@ -380,7 +380,9 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
             message.type === 'data' && ['list', 'usage'].includes(message.action.op) && !window.restoreData
           if (init || data) {
             this.blocked.add(message.id)
-            const { timer, fn, args } = latest.get(init ? 120000 : 300000)!
+            const timeout = latest.get(init ? 120000 : 300000)
+            if (!timeout) throw new Error('未找到待模拟的超时回调')
+            const { timer, fn, args } = timeout
             clearTimeout(timer)
             schedule(fn, 150, ...args)
           }
@@ -388,7 +390,7 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
         }
       }
     })
-    await stalled.goto(server.resolvedUrls!.local[0] + '#/projects')
+    await stalled.goto(`${url}#/projects`)
     await stalled.getByRole('heading', { name: '初始化未完成' }).waitFor()
     await stalled
       .getByRole('alert')
@@ -418,9 +420,9 @@ test('从项目界面识别、校对、备份并恢复多份素材', async ({ br
       (
         await page
           .locator('body')
-          .innerText()
+          .textContent()
           .catch(() => '')
-      ).slice(0, 2200),
+      )?.slice(0, 2200),
     )
     throw error
   }

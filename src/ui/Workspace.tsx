@@ -24,7 +24,7 @@ export function Workspace({ catalog }: { catalog: Catalog }) {
       return
     }
     if (next === location.hash.slice(1)) return
-    history.pushState({ planetIndex: ++position.current }, '', '#' + next)
+    history.pushState({ planetIndex: ++position.current }, '', `#${next}`)
     setPath(next)
     window.scrollTo(0, 0)
   }, [])
