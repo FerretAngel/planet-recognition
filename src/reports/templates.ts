@@ -1,6 +1,6 @@
 /** 将项目统计填入独立的 SVG 模板，并将成图编码为预览和分享共用的 PNG。 */
 import QRCode from 'qrcode'
-import siteLogo from '/icons/icon-192.png?inline'
+import siteLogo from '../../public/icons/icon-192.png?inline'
 import type { CollectionReport } from './collection'
 
 /** 导出图片中显示的站点标识。 */
@@ -125,11 +125,11 @@ function layoutMetadataRow(row: Element): void {
 
 /** 把站点的编码数据填入模板定义的二维码图形。
  * @param {Element} code 模板中的二维码画板。
- * @param {string} origin 当前页面的协议和主机地址。
+ * @param {string} siteUrl 当前站点的域名和路径。
  * @returns {void} 更新点阵与定位标坐标。
  */
-function fillShareCode(code: Element, origin: string): void {
-  const { modules } = QRCode.create(origin, { errorCorrectionLevel: 'Q' })
+function fillShareCode(code: Element, siteUrl: string): void {
+  const { modules } = QRCode.create(siteUrl, { errorCorrectionLevel: 'Q' })
   const size = modules.size
   code.setAttribute('viewBox', `-4 -4 ${size + 8} ${size + 8}`)
   const rightEye = code.querySelector('[data-eye-right]')
@@ -226,7 +226,7 @@ export async function renderReport(
   const logo = svg.querySelector('[data-site-logo]')
   if (mark === 'qr') {
     logo?.remove()
-    if (code) fillShareCode(code, window.location.origin)
+    if (code) fillShareCode(code, window.location.origin + window.location.pathname)
   } else {
     code?.remove()
     logo?.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', siteLogo)

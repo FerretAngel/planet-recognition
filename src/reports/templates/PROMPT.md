@@ -34,7 +34,7 @@
 - `data-square` 引用行内标识格。资料行的直接父元素提供数值型 `height`；两张资料卡是行的直接 `<svg data-meta="…">` 子元素，底板随各自视口铺满。渲染器先移除空资料，再分配卡宽，始终保留标识格。
 - 给独立打开的 SVG 留下合理的初始几何尺寸。相邻元素的排布用上述 ID 关系表达，避免依赖 CSS 百分比位移或反复手调绝对坐标。这里支持的是渲染器已有的资料行规则。
 
-从现有模板完整复用二维码与 Logo 的互斥结构。整个模板各放一个 `<svg data-site-qr="">`、一个 `<image data-site-logo="">`。二维码保留 `data-modules`、`data-eye-right`、`data-eye-bottom` 及其定位图形。渲染器编码 `window.location.origin` 并保留四个模块的静区。模板负责给码点设置对比清晰的文字色，给网站 Logo 定义圆角 `clipPath` 或蒙版。域名和扫码提示都不作为可见文字，页脚无需再增加标识区。
+从现有模板完整复用二维码与 Logo 的互斥结构。整个模板各放一个 `<svg data-site-qr="">`、一个 `<image data-site-logo="">`。二维码保留 `data-modules`、`data-eye-right`、`data-eye-bottom` 及其定位图形。渲染器编码当前页面的域名与路径，省略查询参数和 hash 路由，并保留四个模块的静区。模板负责给码点设置对比清晰的文字色，给网站 Logo 定义圆角 `clipPath` 或蒙版。域名和扫码提示都不作为可见文字，页脚无需再增加标识区。
 
 ## 收尾
 
